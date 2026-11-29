@@ -20,9 +20,135 @@
     "Segoe UI", sans-serif;
   --font-mono:
     "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
 
-  --shadow-hard: 6px 6px 0 var(--color-ink);
-  --shadow-hard-sm: 4px 4px 0 var(--color-ink);
+@custom-variant in-panel (:where(.shadow-dither) &);
+
+@utility shadow-dither {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: inherit;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 8px -10px -10px 8px;
+    z-index: -2;
+    opacity: 0.55;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        var(--color-ink) 3px 4px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        transparent 0 3px,
+        var(--color-ink) 3px 4px
+      );
+  }
+}
+
+@utility shadow-dither-sm {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: inherit;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 4px -6px -6px 4px;
+    z-index: -2;
+    opacity: 0.55;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        var(--color-ink) 3px 4px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        transparent 0 3px,
+        var(--color-ink) 3px 4px
+      );
+  }
+}
+
+@utility ascii-tab {
+  &::before {
+    content: "╔═" / "";
+    margin-inline-end: 0.375rem;
+    color: var(--color-hi);
+  }
+
+  &::after {
+    content: "═╗" / "";
+    margin-inline-start: 0.375rem;
+    color: var(--color-hi);
+  }
+}
+
+@utility ascii-rule-top {
+  position: relative;
+
+  &::before {
+    content: "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────" /
+      "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    translate: 0 -50%;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1;
+    color: var(--color-slope);
+  }
+}
+
+@utility ascii-rule-bottom {
+  position: relative;
+
+  &::after {
+    content: "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────" /
+      "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    translate: 0 50%;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1;
+    color: var(--color-slope);
+  }
+}
+
+@utility ascii-arrow {
+  &::before {
+    content: "▸ " / "";
+    color: var(--color-blue);
+  }
 }
 
 @layer base {

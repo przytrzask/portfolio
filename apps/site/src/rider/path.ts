@@ -31,6 +31,10 @@ const MAX_KEYFRAMES = 160;
 
 export const MAX_TANGENT = 2;
 
+export const CROSS_SLOPE = 3;
+
+export const CROSS_ROOM = 0.25;
+
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
 const laneX = (course: Course, side: Side): number => course.width * LANE[side];
@@ -44,32 +48,61 @@ const carveX = (course: Course, zone: Zone, y: number): number =>
 const carveSlope = (course: Course, zone: Zone, y: number): number =>
   (amplitude(course) / CARVE_PERIOD) * Math.cos((y - zone.top) / CARVE_PERIOD);
 
-const tangent = (course: Course, slope: number, gap: number): number => {
+const tangent = (course: Course, slope: number, span: number): number => {
   const limit = amplitude(course) * MAX_TANGENT;
 
-  return Math.min(limit, Math.max(-limit, slope * gap));
+  return Math.min(limit, Math.max(-limit, slope * span));
 };
 
-const crossX = (course: Course, from: Zone, to: Zone, y: number): number => {
-  const gap = to.top - from.bottom;
-  const t = clamp01((y - from.bottom) / gap);
-  const t2 = t * t;
-  const t3 = t2 * t;
-  const start = carveX(course, from, from.bottom);
-  const end = laneX(course, to.side);
-
-  const startTangent = tangent(
-    course,
-    carveSlope(course, from, from.bottom),
-    gap
+const borrow = (course: Course, from: Zone, to: Zone, zone: Zone): number => {
+  const wanted = Math.min(
+    MAX_TANGENT * CARVE_PERIOD,
+    (Math.abs(laneX(course, to.side) - laneX(course, from.side)) +
+      amplitude(course)) /
+      CROSS_SLOPE
   );
 
-  const endTangent = tangent(course, carveSlope(course, to, to.top), gap);
+  return Math.min(
+    (zone.bottom - zone.top) * CROSS_ROOM,
+    Math.max(0, (wanted - (to.top - from.bottom)) / 2)
+  );
+};
+
+export type Crossing = Range & Readonly<{ from: Zone; to: Zone }>;
+
+export const crossings = (course: Course): ReadonlyArray<Crossing> =>
+  course.zones.slice(1).flatMap((to, index) => {
+    const from = course.zones[index];
+
+    return from === undefined
+      ? []
+      : [
+          {
+            end: to.top + borrow(course, from, to, to),
+            from,
+            start: from.bottom - borrow(course, from, to, from),
+            to,
+          },
+        ];
+  });
+
+const crossX = (course: Course, crossing: Crossing, y: number): number => {
+  const { end, from, start, to } = crossing;
+  const span = end - start;
+  const t = clamp01((y - start) / span);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const startX = carveX(course, from, start);
+  const endX = carveX(course, to, end);
+
+  const startTangent = tangent(course, carveSlope(course, from, start), span);
+
+  const endTangent = tangent(course, carveSlope(course, to, end), span);
 
   return (
-    (2 * t3 - 3 * t2 + 1) * start +
+    (2 * t3 - 3 * t2 + 1) * startX +
     (t3 - 2 * t2 + t) * startTangent +
-    (3 * t2 - 2 * t3) * end +
+    (3 * t2 - 2 * t3) * endX +
     (t3 - t2) * endTangent
   );
 };
@@ -77,32 +110,54 @@ const crossX = (course: Course, from: Zone, to: Zone, y: number): number => {
 export const xAt = (course: Course, y: number): number => {
   const { zones } = course;
   const index = zones.findIndex((zone) => y <= zone.bottom);
-  const last = zones.length - 1;
-
-  if (last < 0) {
-    return course.width / 2;
-  }
-
-  const at = index === -1 ? last : index;
-  const zone = zones[at];
-  const previous = zones[at - 1];
+  const zone = zones[index === -1 ? zones.length - 1 : index];
 
   if (zone === undefined) {
     return course.width / 2;
   }
 
-  return previous !== undefined && y < zone.top
-    ? crossX(course, previous, zone, y)
-    : carveX(course, zone, y);
+  const crossing = crossings(course).find(
+    (candidate) => y > candidate.start && y < candidate.end
+  );
+
+  return crossing === undefined
+    ? carveX(course, zone, y)
+    : crossX(course, crossing, y);
+};
+
+export const headingAt = (course: Course, y: number): number =>
+  Math.atan2(
+    xAt(course, y + NORMAL_SPAN) - xAt(course, y - NORMAL_SPAN),
+    NORMAL_SPAN * 2
+  );
+
+export type Rider = Point & Readonly<{ heading: number }>;
+
+export const riderY = (
+  scrollY: number,
+  viewportHeight: number,
+  pageTop: number
+): number => scrollY + viewportHeight * RIDER_SCREEN_Y - pageTop;
+
+export const riderAt = (
+  course: Course,
+  scrollY: number,
+  viewportHeight: number,
+  pageTop: number
+): Rider => {
+  const y = riderY(scrollY, viewportHeight, pageTop);
+
+  return { heading: headingAt(course, y), x: xAt(course, y), y };
 };
 
 export const riderRange = (
   documentHeight: number,
   viewportHeight: number,
-  pageTop: number
+  pageTop: number,
+  drop = 0
 ): Range => {
-  const start = viewportHeight * RIDER_SCREEN_Y - pageTop;
-  const end = documentHeight - viewportHeight * (1 - RIDER_SCREEN_Y) - pageTop;
+  const start = riderY(drop, viewportHeight, pageTop);
+  const end = riderY(documentHeight - viewportHeight, viewportHeight, pageTop);
 
   return { end: Math.max(start, end), start };
 };
@@ -167,9 +222,9 @@ const keyframeIndexes = (count: number): ReadonlyArray<number> => {
       );
 };
 
-export const keyframes = (
+const runKeyframes = (
   center: ReadonlyArray<Point>,
-  along: ReadonlyArray<Point> = center
+  along: ReadonlyArray<Point>
 ): Keyframes => {
   const lengths = arcLengths(along);
   const total = lengths.at(-1) ?? 0;
@@ -189,4 +244,30 @@ export const keyframes = (
         : clamp01(((center[index]?.y ?? first) - first) / span)
     ),
   };
+};
+
+export const runStart = (
+  lead: number,
+  center: ReadonlyArray<Point>
+): number => {
+  const first = center[0]?.y ?? 0;
+  const span = (center.at(-1)?.y ?? first) - first;
+
+  return lead <= 0 ? 0 : clamp01(lead / (lead + span));
+};
+
+export const keyframes = (
+  center: ReadonlyArray<Point>,
+  along: ReadonlyArray<Point> = center,
+  lead = 0
+): Keyframes => {
+  const run = runKeyframes(center, along);
+  const start = runStart(lead, center);
+
+  return start === 0
+    ? run
+    : {
+        distances: [0, ...run.distances],
+        times: [0, ...run.times.map((time) => start + (1 - start) * time)],
+      };
 };

@@ -1,40 +1,43 @@
-const zoneGap = "gap-6 md:gap-[40vh]";
+const zoneGap = "gap-9 md:gap-[6vh]";
 
 const focusRing =
-  "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue";
+  "outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-blue";
 
 export const pageWork =
   "relative flex flex-col gap-6 overflow-x-clip pb-16 pt-6 font-sans text-ink md:gap-[8vh] md:pb-[20vh] md:pt-[4vh]";
 
 export const runGroup = "group/run";
 
-export const page = `${runGroup} relative isolate flex flex-col overflow-x-clip pb-16 pt-6 font-sans text-ink md:pb-[40vh] md:pt-0 ${zoneGap}`;
+export const page = `${runGroup} relative isolate flex flex-col overflow-x-clip pb-16 pt-6 font-sans text-ink md:pb-[30vh] md:pt-0 ${zoneGap}`;
 
 export const zoneStack = `flex list-none flex-col p-0 ${zoneGap}`;
 
 export type Side = "left" | "right";
 
-export type ZoneSize = "tall" | "fit";
+export type ZoneSize = "tall" | "fit" | "hero";
 
 const zoneBase = "flex items-center justify-center px-4 md:px-[6vw]";
 
 const zoneHeight: Readonly<Record<ZoneSize, string>> = {
   fit: "md:py-[6vh]",
-  tall: "md:min-h-[92vh]",
+  hero: "relative flex-col md:min-h-[100vh] md:flex-row",
+  tall: "md:min-h-[60vh]",
 };
 
 export const zone = (side: Side, size: ZoneSize): string =>
   `${zoneBase} ${zoneHeight[size]} ${side === "left" ? "md:justify-start" : "md:justify-end"}`;
 
 const panelBase =
-  "w-full rounded-[18px] border-2 border-ink bg-white/95 p-[22px] shadow-hard md:p-8";
+  "w-full border-2 border-ink bg-white p-(--panel-pad) shadow-dither [--panel-pad:22px] md:[--panel-pad:--spacing(8)]";
 
 export const panel = `${panelBase} md:w-[min(560px,52vw)]`;
 
 export const panelWide = `${panelBase} md:w-[min(760px,72vw)]`;
 
-export const label =
-  "flex flex-wrap items-center gap-2 font-mono text-xs font-bold uppercase tracking-[.08em] text-slope";
+const labelTab =
+  "in-panel:ascii-tab in-panel:ml-[calc(14px_-_var(--panel-pad))] in-panel:mt-[calc(-1*var(--panel-pad)_-_11px)] in-panel:block in-panel:w-fit in-panel:max-w-[calc(100%_+_2*var(--panel-pad)_-_28px)] in-panel:bg-ink in-panel:px-2 in-panel:py-0.5 in-panel:text-snow in-panel:[&_[data-depth]]:mr-1.5 in-panel:[&_[data-depth]]:bg-snow in-panel:[&_[data-depth]]:p-0.5 in-panel:[&_[data-depth]]:align-[-3px]";
+
+export const label = `flex flex-wrap items-center gap-2 font-mono text-xs font-bold uppercase tracking-[.08em] text-slope ${labelTab}`;
 
 export const h1 =
   "mb-[18px] mt-3.5 text-[clamp(30px,4.2vw,54px)] font-extrabold leading-[1.03] tracking-[-.02em] text-balance";
@@ -65,7 +68,7 @@ export const iconSmall = "size-3.5 shrink-0";
 
 export const cards = "mt-[22px] grid grid-cols-1 gap-2.5 md:grid-cols-3";
 
-export const card = `flex h-full flex-col gap-1 rounded-xl border-2 border-ink bg-white p-3 text-ink no-underline transition-[translate,box-shadow] duration-150 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-hard-sm ${focusRing}`;
+export const card = `flex h-full flex-col gap-1 border-2 border-ink bg-white p-3 text-ink no-underline transition-[translate] duration-150 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-dither-sm ${focusRing}`;
 
 export const cardProject =
   "block truncate font-mono text-[11px] font-bold text-slope";
@@ -82,6 +85,11 @@ export const srOnly = "sr-only";
 
 export const hint =
   "mt-4 hidden items-center gap-1.5 font-mono text-[13px] text-slope md:motion-safe:group-has-[ski-rider:state(running)]/run:flex";
+
+export const heroSkier =
+  "pointer-events-none mt-6 w-[60%] md:absolute md:left-[calc(74vw_-_min(23vw,46vh))] md:top-[calc(50vh_-_min(23vw,46vh))] md:z-[-1] md:mt-0 md:size-[min(46vw,92vh)] md:motion-safe:group-has-[ski-rider:state(running)]/run:invisible";
+
+export const heroSkierImage = "block h-auto w-full md:h-full";
 
 export const rider =
   "pointer-events-none absolute inset-0 z-[-1] hidden overflow-hidden md:motion-safe:block";
@@ -103,14 +111,15 @@ export const markerSign = {
 export const teaserTitleLink = `text-ink no-underline decoration-blue decoration-2 underline-offset-4 hover:underline ${focusRing}`;
 
 export const proofLine =
-  "mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t-2 border-dashed border-track pt-3 text-sm text-body";
+  "mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1 ascii-rule-top pt-3 text-sm text-body";
 
-export const proofValue = "font-mono text-lg font-bold text-ink tabular-nums";
+export const proofValue =
+  "ascii-arrow font-mono text-lg font-bold text-ink tabular-nums";
 
 export const log = "mt-3 list-none p-0";
 
 export const logRow =
-  "grid grid-cols-1 gap-0.5 border-b md:grid-cols-[7.5rem_1fr] md:gap-2.5 border-dashed border-track py-2 text-[15px] leading-snug text-body last:border-b-0";
+  "grid grid-cols-1 gap-0.5 ascii-rule-bottom md:grid-cols-[7.5rem_1fr] md:gap-2.5 py-2 text-[15px] leading-snug text-body last:after:hidden";
 
 export const logTime = "pt-0.5 font-mono text-[13px] text-slope tabular-nums";
 
@@ -121,7 +130,7 @@ export const moreLink = `mt-5 inline-flex items-center gap-1.5 font-mono text-sm
 export const backLink = `inline-flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-[.08em] text-ink no-underline border-b-2 border-blue pb-px hover:bg-hi ${focusRing}`;
 
 export const headerTop =
-  "mb-5 flex flex-wrap items-center justify-between gap-3";
+  "mb-5 flex flex-wrap items-start justify-between gap-3";
 
 export const meta =
   "mt-2 border-l-4 border-hi pl-3 text-sm leading-relaxed text-body [&_a]:border-b-2 [&_a]:border-blue [&_a]:text-ink [&_a]:no-underline [&_strong]:font-mono [&_strong]:text-xs [&_strong]:uppercase [&_strong]:tracking-[.06em] [&_strong]:text-slope";
@@ -131,7 +140,7 @@ export const workProof =
 
 export const md = {
   blockquote: "my-4 border-l-4 border-track pl-4 text-body",
-  diagram: `overflow-x-auto rounded-xl border-2 border-ink bg-white p-3 md:p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:min-w-[30rem] ${focusRing}`,
+  diagram: `overflow-x-auto border-2 border-ink bg-white p-3 md:p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:min-w-[30rem] ${focusRing}`,
   figcaption:
     "mt-2 font-mono text-xs font-bold uppercase tracking-[.06em] text-slope",
   figure: "my-4",
@@ -143,13 +152,13 @@ export const md = {
   link: `border-b-2 border-blue text-ink no-underline hover:bg-hi ${focusRing}`,
   ol: "mt-3 grid list-decimal gap-2 pl-6 text-base leading-[1.55] text-body",
   p: "mt-3 text-base leading-[1.55] text-body first:mt-0",
-  pre: "my-4 overflow-x-auto rounded-xl border-2 border-ink bg-ink p-4 font-mono text-[12.5px] leading-relaxed text-snow",
+  pre: "my-4 overflow-x-auto border-2 border-ink bg-ink p-4 font-mono text-[12.5px] leading-relaxed text-snow",
   strong: "font-bold text-ink",
   ul: "mt-3 grid list-disc gap-1.5 pl-6 text-base leading-[1.55] text-body",
 } as const;
 
 export const shippedArticle =
-  "border-b-2 border-dashed border-track py-5 first:pt-2 last:border-b-0 last:pb-0";
+  "ascii-rule-bottom py-5 first:pt-2 last:pb-0 last:after:hidden";
 
 export const shippedWhen =
   "flex flex-wrap items-center gap-x-2 font-mono text-[13px] text-slope";
