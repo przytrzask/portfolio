@@ -22,7 +22,7 @@ export default defineConfig({
     foldkit({
       ssr: {
         build: {
-          prerender: { origin: "https://portfolio.przytrzask.workers.dev" },
+          prerender: { origin: "https://trzasq.me" },
         },
         clientEntry: "/src/entry.ts",
         serverEntry: "/src/entry.server.ts",

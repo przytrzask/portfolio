@@ -10,7 +10,7 @@
     "email": "[ask: public contact email]"
   },
   "links": {
-    "site": "https://portfolio.przytrzask.workers.dev",
+    "site": "https://trzasq.me",
     "github": "https://github.com/przytrzask",
     "linkedin": "[ask: LinkedIn profile URL]"
   },
@@ -34,7 +34,7 @@
     {
       "name": "business-insurance",
       "one_liner": "Business insurance inside Housecall Pro through a partner integration, with pay-as-you-go pricing driven by payroll runs",
-      "url": "https://portfolio.przytrzask.workers.dev/work/business-insurance",
+      "url": "https://trzasq.me/work/business-insurance",
       "repo": "",
       "depth": 4,
       "skills": [
@@ -53,7 +53,7 @@
     {
       "name": "ai-sdlc-rollout",
       "one_liner": "Brought AI coding agents into the SDLC with gated stages and browser-verified changes, and merged two PRs into the e2e testing framework",
-      "url": "https://portfolio.przytrzask.workers.dev/work/ai-sdlc-rollout",
+      "url": "https://trzasq.me/work/ai-sdlc-rollout",
       "repo": "[ask: pi-rpi-workflow repo URL, once its README is scrubbed of employer-internal URLs]",
       "depth": 3,
       "skills": [
@@ -78,7 +78,7 @@
     {
       "name": "suunto-coach",
       "one_liner": "An AI endurance coach, deployed on Cloudflare, that reads your Suunto training history and must pass a 40-case eval gate before every deploy",
-      "url": "https://portfolio.przytrzask.workers.dev/work/suunto-coach",
+      "url": "https://trzasq.me/work/suunto-coach",
       "repo": "[ask: public repo URL once suunto-coach is published; until then the page says code available on request]",
       "depth": 3,
       "skills": [
@@ -113,7 +113,7 @@
     {
       "name": "ticket-to-merge",
       "one_liner": "An agent loop that takes tickets in a client codebase to verified, merged pull requests, and sends anything risky to human review",
-      "url": "https://portfolio.przytrzask.workers.dev/work/ticket-to-merge",
+      "url": "https://trzasq.me/work/ticket-to-merge",
       "repo": "",
       "depth": 4,
       "skills": [
