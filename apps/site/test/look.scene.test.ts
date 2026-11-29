@@ -15,6 +15,7 @@ import { proofCards } from "../src/content/proof-cards.ts";
 import { copy } from "../src/copy.ts";
 import { AppRoute, update, view } from "../src/main.ts";
 import { contactLinks } from "../src/pages/home.ts";
+import * as styles from "../src/styles.ts";
 
 const routes = [
   ["home", AppRoute.Home()],
@@ -28,7 +29,43 @@ const routes = [
   ),
 ] as const;
 
+const LABEL = styles.label
+  .split(" ")
+  .filter((token) => /^[\w-]+$/.test(token))
+  .map((token) => `.${token}`)
+  .join("");
+
+const PANEL_TAB = "in-panel:ascii-tab";
+
+const labelledRoutes = [
+  ["home", AppRoute.Home(), 3 + works.length],
+  ["shipped", AppRoute.Shipped(), 1],
+  ["not found", AppRoute.NotFound({ path: "/nope" }), 1],
+  ...works.map(
+    (work) =>
+      [
+        `work/${work.caseStudy.slug}`,
+        AppRoute.Work({ slug: work.caseStudy.slug }),
+        1,
+      ] as const
+  ),
+] as const;
+
 describe("piste look", () => {
+  test.each(labelledRoutes)(
+    "%s: every label is an ink tab on its panel, with its frame glyphs kept out of the text",
+    (_name, route, labels) => {
+      scene(
+        { update, view },
+        given({ route }),
+        expectAll(all.selector(LABEL)).toHaveCount(labels),
+        expectAll(all.selector(`.shadow-dither ${LABEL}`)).toHaveCount(labels),
+        expect(selector(LABEL)).toHaveClass(PANEL_TAB),
+        expect(selector("main")).not.toContainText(/[╔╗═─▸]/)
+      );
+    }
+  );
+
   test.each(routes)("%s: every icon is hidden decoration", (_name, route) => {
     scene(
       { update, view },

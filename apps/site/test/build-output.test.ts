@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This test reads the emitted build from disk.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
@@ -13,6 +13,16 @@ const read = (path: string): string => readFileSync(join(client, path), "utf8");
 const pageFile = (path: string): string =>
   path === "/" ? "index.html" : `${path.slice(1)}/index.html`;
 
+const LAZY_ONLY = ["WebGLRenderer", "ScrollTimeline"];
+
+const entryScripts = (): ReadonlyArray<string> =>
+  Array.from(
+    read("index.html").matchAll(
+      /<(?:script type="module"[^>]*src|link rel="modulepreload"[^>]*href)="\/(assets\/[^"]+\.js)"/gu
+    ),
+    (match) => match[1] ?? ""
+  );
+
 describe("build output", () => {
   test.each([
     "robots.txt",
@@ -23,6 +33,8 @@ describe("build output", () => {
     "og.png",
     "favicon.svg",
     "favicon.ico",
+    "skier-xray.svg",
+    "models/skier.glb",
   ])("dist/client/%s exists", (file) => {
     expect(existsSync(join(client, file))).toBe(true);
   });
@@ -54,5 +66,26 @@ describe("build output", () => {
     );
     expect(html).not.toContain("```mermaid");
     expect(html).not.toContain("fonts.googleapis");
+  });
+
+  test("the entry script loads neither three nor motion; only the lazy rider chunk does", () => {
+    const entries = entryScripts();
+
+    const rider = readdirSync(join(client, "assets")).filter((file) =>
+      /^ski-rider-.+\.js$/u.test(file)
+    );
+
+    expect(entries.length).toBeGreaterThan(0);
+    expect(rider).toHaveLength(1);
+    entries.forEach((entry) => {
+      const source = read(entry);
+
+      LAZY_ONLY.forEach((marker) => {
+        expect(source).not.toContain(marker);
+      });
+    });
+    LAZY_ONLY.forEach((marker) => {
+      expect(read(`assets/${rider[0] ?? ""}`)).toContain(marker);
+    });
   });
 });

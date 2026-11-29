@@ -2,27 +2,30 @@ import { inView, scroll } from "motion";
 import { animate } from "motion/mini";
 
 import { DESKTOP_QUERY } from "./boot.ts";
+import {
+  type Box,
+  dropDistance,
+  dropIn,
+  heroBox,
+  inDropIn,
+  runFrame,
+  type Start,
+  type Viewport,
+} from "./drop-in.ts";
 import { SKI_RIDER_TAG } from "./element.ts";
 import {
   type Course,
   keyframes,
   pathD,
+  riderAt,
   riderRange,
   samplePath,
   type Side,
   TRACK_OFFSET,
   type Zone,
 } from "./path.ts";
-
-export const RIDER = {
-  helmet: "#caa060",
-  jacket: "#262a31",
-  pack: "#e5582a",
-  pants: "#c98a42",
-  poles: "#ee5a1c",
-  skiEdge: "#24262b",
-  skis: "#f1f1ec",
-} as const;
+import { loadSkier, type Skier3D } from "./skier-3d.ts";
+import { MODEL_FILE } from "./skier-view.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -32,26 +35,14 @@ const RUNNING_STATE = "running";
 
 const PROOF_VALUE_SELECTOR = "[data-proof-value]";
 
+const HERO_SKIER_SELECTOR = "[data-hero-skier]";
+
+const MODEL_URL = `/${MODEL_FILE}`;
+
 const STYLE = `
 .tracks { position: absolute; left: 0; top: 0; overflow: visible; }
 .track { fill: none; stroke: ${TRACK_COLOR}; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; }
-.rider { position: absolute; left: 0; top: 0; width: 64px; height: 72px; offset-anchor: center; offset-rotate: auto -90deg; offset-distance: 0%; will-change: offset-distance; }
-.rider svg { display: block; width: 100%; height: 100%; overflow: visible; }
-`;
-
-const RIDER_SVG = `
-<svg viewBox="-32 -36 64 72" aria-hidden="true" focusable="false">
-  <ellipse cx="4" cy="5" rx="16" ry="27" fill="#0f1b2d22" />
-  <g>
-    <rect x="-9.5" y="-30" width="5" height="60" rx="2.5" fill="${RIDER.skis}" stroke="${RIDER.skiEdge}" stroke-width="1.2" />
-    <rect x="4.5" y="-30" width="5" height="60" rx="2.5" fill="${RIDER.skis}" stroke="${RIDER.skiEdge}" stroke-width="1.2" />
-    <path d="M-14 -4 L-22 18 M14 -4 L22 18" stroke="${RIDER.poles}" stroke-width="2" stroke-linecap="round" />
-    <ellipse cx="0" cy="2" rx="9" ry="7" fill="${RIDER.pants}" />
-    <ellipse cx="0" cy="-4" rx="13" ry="9" fill="${RIDER.jacket}" />
-    <rect x="-7" y="-12" width="14" height="7" rx="2" fill="${RIDER.pack}" />
-    <circle cx="0" cy="4" r="6" fill="${RIDER.helmet}" />
-  </g>
-</svg>
+.stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; visibility: hidden; }
 `;
 
 const isSide = (value: string | undefined): value is Side =>
@@ -71,12 +62,49 @@ const measureZones = (
     })
     .toSorted((a, b) => a.top - b.top);
 
+const measureHero = (page: HTMLElement, viewport: Viewport): Box => {
+  const element = page.querySelector(HERO_SKIER_SELECTOR);
+  const box = element?.getBoundingClientRect();
+
+  return box === undefined || box.width === 0
+    ? heroBox(viewport)
+    : {
+        size: box.width,
+        x: box.left + box.width / 2,
+        y: box.top + window.scrollY + box.height / 2,
+      };
+};
+
 const svgElement = (name: string): SVGElement =>
   document.createElementNS(SVG_NS, name);
 
 type Run = Readonly<{ stop: () => void }>;
 
 const NO_RUN: Run = { stop: () => undefined };
+
+type Place = Readonly<{
+  viewport: Viewport;
+  course: Course;
+  left: number;
+  top: number;
+}>;
+
+type Stage = Place & Readonly<{ from: Box; to: Start }>;
+
+const onScreen = (place: Place, scrollY: number): Start => {
+  const rider = riderAt(
+    place.course,
+    scrollY,
+    place.viewport.height,
+    place.top
+  );
+
+  return {
+    heading: rider.heading,
+    x: place.left + rider.x,
+    y: rider.y + place.top - scrollY,
+  };
+};
 
 class SkiRider extends HTMLElement {
   readonly #internals = this.attachInternals();
@@ -85,11 +113,17 @@ class SkiRider extends HTMLElement {
 
   readonly #trackPaths = [svgElement("path"), svgElement("path")];
 
-  readonly #rider = document.createElement("div");
-
   #run: Run = NO_RUN;
 
   #frame = 0;
+
+  #drawFrame = 0;
+
+  #generation = 0;
+
+  #skier: Skier3D | undefined;
+
+  #stage: Stage | undefined;
 
   #observer: ResizeObserver | undefined;
 
@@ -98,9 +132,20 @@ class SkiRider extends HTMLElement {
     this.#frame = requestAnimationFrame(() => this.#layout());
   };
 
+  readonly #requestDraw = (): void => {
+    if (this.#drawFrame === 0) {
+      this.#drawFrame = requestAnimationFrame(() => {
+        this.#drawFrame = 0;
+        this.#draw();
+      });
+    }
+  };
+
   connectedCallback(): void {
-    if (this.shadowRoot === null) {
-      this.#render(this.attachShadow({ mode: "open" }));
+    const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+
+    if (root.childElementCount === 0) {
+      this.#render(root);
     }
 
     const page = this.parentElement;
@@ -111,16 +156,29 @@ class SkiRider extends HTMLElement {
     }
 
     window.addEventListener("resize", this.#schedule);
+    window.addEventListener("scroll", this.#requestDraw, { passive: true });
+    document.addEventListener("visibilitychange", this.#requestDraw);
     void document.fonts.ready.then(this.#schedule);
+    this.#load(root);
     this.#schedule();
   }
 
   disconnectedCallback(): void {
+    this.#generation += 1;
     cancelAnimationFrame(this.#frame);
+    cancelAnimationFrame(this.#drawFrame);
+    this.#drawFrame = 0;
     window.removeEventListener("resize", this.#schedule);
+    window.removeEventListener("scroll", this.#requestDraw);
+    document.removeEventListener("visibilitychange", this.#requestDraw);
     this.#observer?.disconnect();
     this.#observer = undefined;
     this.#stop();
+    this.#skier?.canvas.remove();
+    this.#skier?.dispose();
+    this.#skier = undefined;
+    this.#stage = undefined;
+    this.#internals.states.delete(RUNNING_STATE);
   }
 
   #render(root: ShadowRoot): void {
@@ -134,15 +192,37 @@ class SkiRider extends HTMLElement {
       track.setAttribute("pathLength", "1");
       this.#tracks.append(track);
     });
-    this.#rider.classList.add("rider");
-    this.#rider.innerHTML = RIDER_SVG;
-    root.append(style, this.#tracks, this.#rider);
+    root.append(style, this.#tracks);
+  }
+
+  #load(root: ShadowRoot): void {
+    const generation = this.#generation;
+
+    loadSkier(MODEL_URL, window.devicePixelRatio).then(
+      (skier) => this.#adopt(root, generation, skier),
+      () => false
+    );
+  }
+
+  #adopt(root: ShadowRoot, generation: number, skier: Skier3D): boolean {
+    if (generation !== this.#generation) {
+      skier.dispose();
+
+      return false;
+    }
+
+    skier.canvas.classList.add("stage");
+    skier.canvas.setAttribute("aria-hidden", "true");
+    root.append(skier.canvas);
+    this.#skier = skier;
+    this.#schedule();
+
+    return true;
   }
 
   #stop(): void {
     this.#run.stop();
     this.#run = NO_RUN;
-    this.#internals.states.delete(RUNNING_STATE);
   }
 
   #layout(): void {
@@ -150,16 +230,38 @@ class SkiRider extends HTMLElement {
 
     this.#stop();
 
-    if (page === null || !window.matchMedia(DESKTOP_QUERY).matches) {
+    if (
+      page === null ||
+      this.#skier === undefined ||
+      !window.matchMedia(DESKTOP_QUERY).matches
+    ) {
+      this.#stage = undefined;
+      this.#internals.states.delete(RUNNING_STATE);
+
       return;
     }
 
     const root = document.documentElement;
-    const pageTop = page.getBoundingClientRect().top + window.scrollY;
+    const pageBox = page.getBoundingClientRect();
+    const pageTop = pageBox.top + window.scrollY;
     const width = page.clientWidth;
     const height = page.offsetHeight;
+
+    const viewport: Viewport = {
+      height: root.clientHeight,
+      width: root.clientWidth,
+    };
+
+    const drop = dropDistance(viewport);
     const course: Course = { width, zones: measureZones(page, pageTop) };
-    const range = riderRange(root.scrollHeight, root.clientHeight, pageTop);
+
+    const range = riderRange(
+      root.scrollHeight,
+      root.clientHeight,
+      pageTop,
+      drop
+    );
+
     const center = samplePath(course, range);
 
     const sides = [-TRACK_OFFSET, TRACK_OFFSET].map((offset) =>
@@ -169,44 +271,30 @@ class SkiRider extends HTMLElement {
     this.#tracks.setAttribute("width", String(width));
     this.#tracks.setAttribute("height", String(height));
     this.#tracks.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    this.#rider.style.offsetPath = `path("${pathD(center)}")`;
 
-    const riderFrames = keyframes(center);
+    const animations = this.#trackPaths.flatMap((track, index) => {
+      const points = sides[index];
 
-    const animations = [
-      animate(
-        this.#rider,
-        {
-          offsetDistance: riderFrames.distances.map(
-            (distance) => `${(distance * 100).toFixed(3)}%`
-          ),
-        },
-        { duration: 1, ease: "linear", times: [...riderFrames.times] }
-      ),
-      ...this.#trackPaths.flatMap((track, index) => {
-        const points = sides[index];
+      if (points === undefined) {
+        return [];
+      }
 
-        if (points === undefined) {
-          return [];
-        }
+      const frames = keyframes(center, points, drop);
 
-        const frames = keyframes(center, points);
+      track.setAttribute("d", pathD(points));
 
-        track.setAttribute("d", pathD(points));
-
-        return [
-          animate(
-            track,
-            {
-              strokeDashoffset: frames.distances.map((distance) =>
-                (1 - distance).toFixed(4)
-              ),
-            },
-            { duration: 1, ease: "linear", times: [...frames.times] }
-          ),
-        ];
-      }),
-    ];
+      return [
+        animate(
+          track,
+          {
+            strokeDashoffset: frames.distances.map((distance) =>
+              (1 - distance).toFixed(4)
+            ),
+          },
+          { duration: 1, ease: "linear", times: [...frames.times] }
+        ),
+      ];
+    });
 
     const stops = animations.map((animation) => scroll(animation));
 
@@ -216,7 +304,48 @@ class SkiRider extends HTMLElement {
         animations.forEach((animation) => animation.cancel());
       },
     };
+
+    const place: Place = {
+      course,
+      left: pageBox.left,
+      top: pageTop,
+      viewport,
+    };
+
+    this.#stage = {
+      ...place,
+      from: measureHero(page, viewport),
+      to: onScreen(place, drop),
+    };
+    this.#draw();
     this.#internals.states.add(RUNNING_STATE);
+  }
+
+  #draw(): void {
+    const stage = this.#stage;
+    const skier = this.#skier;
+
+    if (stage === undefined || skier === undefined || document.hidden) {
+      return;
+    }
+
+    const { scrollY } = window;
+
+    skier.canvas.style.visibility = "visible";
+
+    if (!inDropIn(scrollY, stage.viewport)) {
+      skier.draw({
+        ...runFrame(onScreen(stage, scrollY)),
+        viewport: stage.viewport,
+      });
+
+      return;
+    }
+
+    skier.draw({
+      ...dropIn(scrollY, stage.viewport, stage.from, stage.to),
+      viewport: stage.viewport,
+    });
   }
 }
 

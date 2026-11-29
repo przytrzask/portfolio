@@ -7,6 +7,7 @@ import { Depth, known, type Portfolio } from "../content/portfolio.ts";
 import { copy, HEADLINE, HEADLINE_HIGHLIGHT } from "../copy.ts";
 import { type IconName, iconView } from "../icons.ts";
 import { skiRider } from "../rider/element.ts";
+import { XRAY_FILE, XRAY_VIEW } from "../rider/skier-view.ts";
 import { shippedHref, workHref } from "../route.ts";
 import * as styles from "../styles.ts";
 import {
@@ -104,57 +105,82 @@ const proofCard = <Message>(h: HtmlBuilder<Message>, work: Work): Html =>
     ]
   );
 
+const heroSkier = <Message>(h: HtmlBuilder<Message>): Html =>
+  h.div(
+    [
+      h.Class(styles.heroSkier),
+      h.AriaHidden(true),
+      h.DataAttribute("hero-skier", ""),
+    ],
+    [
+      h.img([
+        h.Src(`/${XRAY_FILE}`),
+        h.Alt(""),
+        h.Width(String(XRAY_VIEW)),
+        h.Height(String(XRAY_VIEW)),
+        h.Decoding("async"),
+        h.Class(styles.heroSkierImage),
+      ]),
+    ]
+  );
+
 const heroZone = <Message>(
   h: HtmlBuilder<Message>,
   content: HomeContent
 ): Html =>
-  zoneView(h, "left", [
-    h.section(
-      [h.AriaLabelledBy("hero-heading"), h.Class(styles.panel)],
-      [
-        h.p(
-          [h.Class(styles.label)],
-          [
-            copy.heroLabel(
-              Option.getOrUndefined(known(content.portfolio.profile.name))
-            ),
-          ]
-        ),
-        h.h1([h.Id("hero-heading"), h.Class(styles.h1)], headline(h)),
-        h.nav(
-          [h.AriaLabel(copy.contactLinks)],
-          [
-            h.ul(
-              [h.Class(styles.links)],
-              contactLinks(content.portfolio).map((link) =>
-                h.li(
-                  [],
-                  [
-                    h.a(
-                      [h.Href(link.href), h.Class(styles.textLink)],
-                      [iconView(h, link.icon, styles.icon), link.label]
-                    ),
-                  ]
+  zoneView(
+    h,
+    "left",
+    [
+      h.section(
+        [h.AriaLabelledBy("hero-heading"), h.Class(styles.panel)],
+        [
+          h.p(
+            [h.Class(styles.label)],
+            [
+              copy.heroLabel(
+                Option.getOrUndefined(known(content.portfolio.profile.name))
+              ),
+            ]
+          ),
+          h.h1([h.Id("hero-heading"), h.Class(styles.h1)], headline(h)),
+          h.nav(
+            [h.AriaLabel(copy.contactLinks)],
+            [
+              h.ul(
+                [h.Class(styles.links)],
+                contactLinks(content.portfolio).map((link) =>
+                  h.li(
+                    [],
+                    [
+                      h.a(
+                        [h.Href(link.href), h.Class(styles.textLink)],
+                        [iconView(h, link.icon, styles.icon), link.label]
+                      ),
+                    ]
+                  )
                 )
-              )
-            ),
-          ]
-        ),
-        h.ul(
-          [h.AriaLabel(copy.proofCards), h.Class(styles.cards)],
-          content.proofCards.map((work) => proofCard(h, work))
-        ),
-        h.p(
-          [
-            h.Class(styles.hint),
-            h.AriaHidden(true),
-            h.DataAttribute("scroll-hint", ""),
-          ],
-          [iconView(h, "arrowDown", styles.iconSmall), copy.scrollHint]
-        ),
-      ]
-    ),
-  ]);
+              ),
+            ]
+          ),
+          h.ul(
+            [h.AriaLabel(copy.proofCards), h.Class(styles.cards)],
+            content.proofCards.map((work) => proofCard(h, work))
+          ),
+          h.p(
+            [
+              h.Class(styles.hint),
+              h.AriaHidden(true),
+              h.DataAttribute("scroll-hint", ""),
+            ],
+            [iconView(h, "arrowDown", styles.iconSmall), copy.scrollHint]
+          ),
+        ]
+      ),
+      heroSkier(h),
+    ],
+    "hero"
+  );
 
 const legend = <Message>(h: HtmlBuilder<Message>): Html =>
   h.ul(

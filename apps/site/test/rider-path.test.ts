@@ -5,11 +5,17 @@ import {
   CARVE_AMPLITUDE,
   CARVE_PERIOD,
   type Course,
+  crossings,
+  headingAt,
   keyframes,
   LANE,
   MAX_TANGENT,
   pathD,
+  RIDER_SCREEN_Y,
+  riderAt,
   riderRange,
+  riderY,
+  runStart,
   samplePath,
   type Side,
   xAt,
@@ -56,6 +62,45 @@ const maxSlope = (subject: Course): number => {
     2 * carve;
 
   return Math.max(carve, crossing);
+};
+
+const roomy = fc
+  .record({
+    gaps: fc.array(fc.integer({ max: 120, min: MIN_GAP }), {
+      maxLength: 5,
+      minLength: 1,
+    }),
+    height: fc.integer({ max: 1200, min: 480 }),
+    width: fc.integer({ max: 2560, min: 760 }),
+  })
+  .map(({ gaps, height, width }): Course => {
+    const zones = gaps.reduce<Array<Zone>>(
+      (built, gap, index) => {
+        const top = (built.at(-1)?.bottom ?? 0) + gap;
+
+        built.push({
+          bottom: top + height,
+          side: index % 2 === 0 ? "right" : "left",
+          top,
+        });
+
+        return built;
+      },
+      [{ bottom: height, side: "left", top: 0 }]
+    );
+
+    return { width, zones };
+  });
+
+const radius = (subject: Course, y: number): number => {
+  const h = 0.5;
+  const before = xAt(subject, y - h);
+  const at = xAt(subject, y);
+  const after = xAt(subject, y + h);
+  const slope = (after - before) / (2 * h);
+  const bend = Math.abs(after - 2 * at + before) / (h * h);
+
+  return (1 + slope * slope) ** 1.5 / Math.max(bend, 1e-12);
 };
 
 describe("xAt", () => {
@@ -121,17 +166,20 @@ describe("xAt", () => {
 
     fc.assert(
       fc.property(course, (subject) => {
-        subject.zones.slice(1).forEach((zone, index) => {
-          const before = subject.zones[index];
-
+        crossings(subject).forEach((crossing) => {
           if (
-            before === undefined ||
-            zone.top - before.bottom > MAX_TANGENT * CARVE_PERIOD * 0.9
+            crossing.end - crossing.start >
+            MAX_TANGENT * CARVE_PERIOD * 0.9
           ) {
             return;
           }
 
-          [before.bottom, zone.top].forEach((boundary) => {
+          [
+            crossing.start,
+            crossing.from.bottom,
+            crossing.to.top,
+            crossing.end,
+          ].forEach((boundary) => {
             expect(
               Math.abs(
                 slope(subject, boundary, 1) - slope(subject, boundary, -1)
@@ -140,6 +188,19 @@ describe("xAt", () => {
           });
         });
       })
+    );
+  });
+
+  test("turns no tighter than a 4 px radius when the zones beside a crossing have room", () => {
+    fc.assert(
+      fc.property(roomy, (subject) => {
+        crossings(subject).forEach((crossing) => {
+          for (let y = crossing.start - 40; y <= crossing.end + 40; y += 0.5) {
+            expect(radius(subject, y)).toBeGreaterThan(4);
+          }
+        });
+      }),
+      { numRuns: 60 }
     );
   });
 
@@ -157,6 +218,110 @@ describe("xAt", () => {
   });
 });
 
+describe("headingAt", () => {
+  test("points along the sampled path, 0 straight down, positive to the right", () => {
+    fc.assert(
+      fc.property(
+        course,
+        fc.double({ max: 1, min: 0, noNaN: true }),
+        (subject, t) => {
+          const { from, to } = span(subject);
+          const y = from + (to - from) * t;
+          const heading = headingAt(subject, y);
+          const dx = xAt(subject, y + 4) - xAt(subject, y - 4);
+
+          expect(Math.abs(heading)).toBeLessThan(Math.PI / 2);
+          expect(Math.tan(heading)).toBeCloseTo(dx / 8, 6);
+        }
+      )
+    );
+  });
+});
+
+describe("riderAt", () => {
+  const scene = fc.record({
+    pageTop: fc.integer({ max: 400, min: 0 }),
+    scrollY: fc.double({ max: 8000, min: 0, noNaN: true }),
+    viewport: fc.integer({ max: 1200, min: 500 }),
+  });
+
+  test("sits on xAt at the rider's y, which holds 36% down the viewport", () => {
+    fc.assert(
+      fc.property(course, scene, (subject, { pageTop, scrollY, viewport }) => {
+        const rider = riderAt(subject, scrollY, viewport, pageTop);
+
+        expect(rider.y).toBe(riderY(scrollY, viewport, pageTop));
+        expect(rider.y + pageTop - scrollY).toBeCloseTo(
+          viewport * RIDER_SCREEN_Y,
+          6
+        );
+        expect(rider.x).toBe(xAt(subject, rider.y));
+        expect(rider.heading).toBe(headingAt(subject, rider.y));
+      })
+    );
+  });
+
+  test("starts the run where the range starts and ends it where the range ends", () => {
+    fc.assert(
+      fc.property(
+        course,
+        scene,
+        fc.double({ max: 0.6, min: 0, noNaN: true }),
+        (subject, { pageTop, viewport }, screens) => {
+          const drop = viewport * screens;
+
+          const documentHeight =
+            (subject.zones.at(-1)?.bottom ?? 0) + viewport + drop + pageTop;
+
+          const range = riderRange(documentHeight, viewport, pageTop, drop);
+
+          expect(riderAt(subject, drop, viewport, pageTop).y).toBeCloseTo(
+            range.start,
+            6
+          );
+          expect(
+            riderAt(subject, documentHeight - viewport, viewport, pageTop).y
+          ).toBeCloseTo(range.end, 6);
+        }
+      )
+    );
+  });
+
+  test("stays inside the page width", () => {
+    fc.assert(
+      fc.property(course, scene, (subject, { pageTop, scrollY, viewport }) => {
+        const { x } = riderAt(subject, scrollY, viewport, pageTop);
+
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(subject.width);
+      })
+    );
+  });
+
+  test("turns its heading smoothly across every zone and crossing boundary, never flipping", () => {
+    fc.assert(
+      fc.property(course, (subject) => {
+        const boundaries = [
+          ...subject.zones.flatMap((zone) => [zone.top, zone.bottom]),
+          ...crossings(subject).flatMap((crossing) => [
+            crossing.start,
+            crossing.end,
+          ]),
+        ];
+
+        boundaries.forEach((boundary) => {
+          const before = headingAt(subject, boundary - 0.01);
+          const after = headingAt(subject, boundary + 0.01);
+
+          expect(Math.abs(before)).toBeLessThan(Math.PI / 2);
+          expect(Math.abs(after)).toBeLessThan(Math.PI / 2);
+          expect(Math.abs(after - before)).toBeLessThan(0.02);
+        });
+      })
+    );
+  });
+});
+
 describe("pathD", () => {
   test("starts at the rider's start point", () => {
     fc.assert(
@@ -164,11 +329,22 @@ describe("pathD", () => {
         course,
         fc.integer({ max: 1200, min: 500 }),
         fc.integer({ max: 400, min: 0 }),
-        (subject, viewport, pageTop) => {
-          const documentHeight = (subject.zones.at(-1)?.bottom ?? 0) + viewport;
-          const range = riderRange(documentHeight, viewport, pageTop);
+        fc.double({ max: 0.6, min: 0, noNaN: true }),
+        (subject, viewport, pageTop, screens) => {
+          const drop = viewport * screens;
+
+          const documentHeight =
+            (subject.zones.at(-1)?.bottom ?? 0) + viewport + drop;
+
+          const range = riderRange(documentHeight, viewport, pageTop, drop);
           const d = pathD(samplePath(subject, range));
 
+          expect(range.start).toBeCloseTo(
+            viewport * RIDER_SCREEN_Y - pageTop + drop
+          );
+          expect(range.start + pageTop - drop).toBeCloseTo(
+            viewport * RIDER_SCREEN_Y
+          );
           expect(
             d.startsWith(
               `M${xAt(subject, range.start).toFixed(1)} ${range.start.toFixed(1)} `
@@ -204,6 +380,39 @@ describe("keyframes", () => {
             values.slice(1).forEach((value, index) => {
               expect(value).toBeGreaterThanOrEqual(values[index] ?? 0);
             });
+          });
+        }
+      )
+    );
+  });
+
+  test("hold the rider still until the drop-in ends, then keep its screen height", () => {
+    fc.assert(
+      fc.property(
+        course,
+        fc.integer({ max: 1200, min: 500 }),
+        fc.double({ max: 0.6, min: 0.05, noNaN: true }),
+        (subject, viewport, screens) => {
+          const drop = viewport * screens;
+
+          const documentHeight =
+            (subject.zones.at(-1)?.bottom ?? 0) + viewport + drop;
+
+          const range = riderRange(documentHeight, viewport, 0, drop);
+          const center = samplePath(subject, range);
+          const frames = keyframes(center, center, drop);
+          const scrollMax = documentHeight - viewport;
+          const handoff = runStart(drop, center);
+
+          expect(handoff).toBeCloseTo(drop / scrollMax);
+          expect(frames.times[0]).toBe(0);
+          expect(frames.distances[0]).toBe(0);
+          expect(frames.times[1]).toBeCloseTo(handoff);
+          expect(frames.distances[1]).toBe(0);
+          expect(frames.times.at(-1)).toBe(1);
+          expect(frames.distances.at(-1)).toBe(1);
+          frames.times.slice(1).forEach((time, index) => {
+            expect(time).toBeGreaterThanOrEqual(frames.times[index] ?? 0);
           });
         }
       )

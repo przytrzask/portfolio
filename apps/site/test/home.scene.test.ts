@@ -110,4 +110,26 @@ describe("home page", () => {
       )
     );
   });
+
+  test("shows one decorative x-ray skier beside the unchanged hero heading", () => {
+    scene(
+      { update, view },
+      given({ route: AppRoute.Home() }),
+      expectAll(all.selector("[data-hero-skier]")).toHaveCount(1),
+      expect(selector("[data-hero-skier]")).toHaveAttr("aria-hidden", "true"),
+      expectAll(all.selector("[data-hero-skier] img")).toHaveCount(1),
+      expect(selector("[data-hero-skier] img")).toHaveAttr("alt", ""),
+      expect(selector("[data-hero-skier] img")).toHaveAttr(
+        "src",
+        "/skier-xray.svg"
+      ),
+      expect(selector("[data-hero-skier] img")).toHaveAttr("width", "1000"),
+      expect(selector("[data-hero-skier] img")).toHaveAttr("height", "1000"),
+      expectAll(
+        all.selector('[data-side="left"] [data-hero-skier]')
+      ).toHaveCount(1),
+      expect(selector('[data-side="left"] #hero-heading')).toExist(),
+      expect(role("heading", { level: 1, name: HEADLINE })).toExist()
+    );
+  });
 });
