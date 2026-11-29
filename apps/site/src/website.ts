@@ -4,6 +4,11 @@ import * as Effect from "effect/Effect";
 
 export const prodWorkerName = "portfolio";
 
+export const prodDomain: Cloudflare.Workers.WorkerDomainConfig = {
+  name: "trzasq.me",
+  aliases: ["www.trzasq.me"],
+};
+
 export class Website extends Cloudflare.Website.Foldkit<Website>()(
   "Website",
   Effect.gen(function* website() {
@@ -15,6 +20,8 @@ export class Website extends Cloudflare.Website.Foldkit<Website>()(
       workersDev: true,
     } satisfies Cloudflare.Website.FoldkitProps;
 
-    return stage === "prod" ? { ...base, name: prodWorkerName } : base;
+    return stage === "prod"
+      ? { ...base, domain: prodDomain, name: prodWorkerName }
+      : base;
   })
 ) {}
