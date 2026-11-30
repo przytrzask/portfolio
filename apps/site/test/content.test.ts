@@ -63,6 +63,7 @@ describe("portfolio.json", () => {
       "ai-sdlc-rollout",
       "suunto-coach",
       "ticket-to-merge",
+      "future-design",
     ]);
   });
 
@@ -93,6 +94,7 @@ describe("case studies", () => {
     expect(caseStudies.map((study) => study.slug).toSorted()).toEqual([
       "ai-sdlc-rollout",
       "business-insurance",
+      "future-design",
       "suunto-coach",
       "ticket-to-merge",
     ]);

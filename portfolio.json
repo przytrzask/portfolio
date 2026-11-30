@@ -137,6 +137,33 @@
         "value": "23",
         "label": "PRs auto-merged, none overturned by a human"
       }
+    },
+    {
+      "name": "future-design",
+      "one_liner": "An online shop for a Polish stroller brand, built end to end on headless commerce, with a CMS, Przelewy24 payments and a warehouse integration",
+      "url": "https://trzasq.me/work/future-design",
+      "repo": "",
+      "depth": 2,
+      "skills": [
+        "Next.js",
+        "Headless commerce (BigCommerce)",
+        "Headless CMS (DatoCMS)",
+        "Payment integration (Przelewy24)",
+        "Warehouse integration (BaseLinker)",
+        "Vercel",
+        "Web performance",
+        "Full stack product engineering"
+      ],
+      "evidence": [
+        "live at future-design.pl",
+        "built solo, end to end",
+        "Lighthouse 90+ in every category at launch; Nov 2026: Performance 84, Accessibility 85, Best Practices 73, SEO 91"
+      ],
+      "case_study": "case-studies/future-design.md",
+      "proof": {
+        "value": "90+",
+        "label": "Lighthouse in every category at launch"
+      }
     }
   ],
   "brag": {
