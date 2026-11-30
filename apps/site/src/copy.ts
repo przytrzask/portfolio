@@ -6,6 +6,7 @@ export const HEADLINE_HIGHLIGHT = "end to end";
 const PROJECT_LABELS = {
   "ai-sdlc-rollout": "ai sdlc rollout",
   "business-insurance": "business insurance",
+  "future-design": "future design",
   "suunto-coach": "suunto-coach",
   "ticket-to-merge": "ticket → merge",
 } as const;
