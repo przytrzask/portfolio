@@ -1,6 +1,6 @@
 # A ticket-to-merge agent loop that auto-merged 23 PRs with 0 bad AUTO calls
 
-**Live:** runs locally on a Mac mini, no public URL · **Code:** private (client work) · **Skills proven:** AI agents, Claude, LLM orchestration, Python, End-to-end testing, Merge gates, TypeScript, React
+**Live:** runs on a Mac mini and on Cloudflare Durable Objects, no public URL · **Code:** private (client work) · **Skills proven:** AI agents, Claude, LLM orchestration, Python, End-to-end testing, Merge gates, TypeScript, React
 
 ## The story
 
@@ -10,7 +10,7 @@ I work as a contractor on a client codebase, a React and TypeScript web app. Tic
 
 ### My role and constraints
 
-I designed, built and run the loop on my own. It runs locally on a Mac mini under launchd, with agent subprocesses for each stage. There is no cloud service behind it. Constraints:
+I designed, built and run the loop on my own. It runs on a Mac mini under launchd, with agent subprocesses for each stage, and is also deployed to Cloudflare Durable Objects. Constraints:
 
 - The client's Git host runs no pipeline on pull requests, so the loop's local checks are the CI.
 - The loop never pushes to protected branches and never changes tickets.
