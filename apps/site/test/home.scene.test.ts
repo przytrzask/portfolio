@@ -9,8 +9,10 @@ import {
 } from "foldkit/scene";
 import { describe, test } from "vitest";
 
+import { portfolio } from "../src/content/portfolio.ts";
 import { HEADLINE } from "../src/copy.ts";
 import { AppRoute, update, view } from "../src/main.ts";
+import { resumeFileName } from "../src/pages/home.ts";
 
 describe("home page", () => {
   test("leads with the product engineer headline", () => {
@@ -52,6 +54,10 @@ describe("home page", () => {
       expect(role("link", { name: "Resume (PDF)" })).toHaveAttr(
         "href",
         "/resume.pdf"
+      ),
+      expect(role("link", { name: "Resume (PDF)" })).toHaveAttr(
+        "download",
+        resumeFileName(portfolio)
       ),
       expectAll(all.selector('a[href^="[ask"]')).toHaveCount(0),
       expectAll(all.selector('a[href^="mailto:[ask"]')).toHaveCount(0)

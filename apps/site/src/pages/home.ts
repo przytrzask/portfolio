@@ -6,6 +6,7 @@ import type { Work } from "../content/case-studies.ts";
 import { Depth, known, type Portfolio } from "../content/portfolio.ts";
 import { copy, HEADLINE, HEADLINE_HIGHLIGHT } from "../copy.ts";
 import { type IconName, iconView } from "../icons.ts";
+import { displayName } from "../meta.ts";
 import { skiRider } from "../rider/element.ts";
 import { POSTER_FILE, POSTER_VIEW } from "../rider/skier-view.ts";
 import { shippedHref, workHref } from "../route.ts";
@@ -25,7 +26,15 @@ export type HomeContent = Readonly<{
   shipped: ReadonlyArray<ShippedItem>;
 }>;
 
-type ContactLink = Readonly<{ label: string; href: string; icon: IconName }>;
+type ContactLink = Readonly<{
+  label: string;
+  href: string;
+  icon: IconName;
+  download?: string;
+}>;
+
+export const resumeFileName = (portfolio: Portfolio): string =>
+  `${displayName(portfolio).trim().replaceAll(/\s+/gu, "-")}-resume.pdf`;
 
 const LATEST_SHIPPED = 3;
 
@@ -53,7 +62,12 @@ export const contactLinks = (
       label: copy.linkedin,
     }))
   ),
-  { href: copy.resumeHref, icon: "download", label: copy.resume },
+  {
+    download: resumeFileName(portfolio),
+    href: copy.resumeHref,
+    icon: "download",
+    label: copy.resume,
+  },
 ];
 
 const headline = <Message>(
@@ -154,7 +168,13 @@ const heroZone = <Message>(
                     [],
                     [
                       h.a(
-                        [h.Href(link.href), h.Class(styles.textLink)],
+                        [
+                          h.Href(link.href),
+                          h.Class(styles.textLink),
+                          ...(link.download === undefined
+                            ? []
+                            : [h.Download(link.download)]),
+                        ],
                         [iconView(h, link.icon, styles.icon), link.label]
                       ),
                     ]
