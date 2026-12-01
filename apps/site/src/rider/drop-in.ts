@@ -1,10 +1,4 @@
-import {
-  HERO_BOX,
-  HERO_CAMERA,
-  HERO_POSE,
-  type Part,
-  PARTS,
-} from "./skier-view.ts";
+import { HERO_BOX, HERO_CAMERA, HERO_POSE } from "./skier-view.ts";
 
 export const DROP_SCREENS = 0.45;
 
@@ -16,8 +10,6 @@ export const CARVE_CROUCH = { depth: 0.25, turn: 0.5 } as const;
 
 export const ROLL = { max: 0.35, perHeading: 0.5 } as const;
 
-export const FADE = { first: 0.05, length: 0.3, spread: 0.55 } as const;
-
 export type Viewport = Readonly<{ width: number; height: number }>;
 
 export type Box = Readonly<{ x: number; y: number; size: number }>;
@@ -28,16 +20,14 @@ export type Start = Point & Readonly<{ heading: number }>;
 
 export type Pose = Readonly<{ crouch: number; lean: number; arms: number }>;
 
-export type Fade = Readonly<Record<Part, number>>;
-
 export type DropIn = Readonly<{
   t: number;
   box: Box;
   pose: Pose;
   camera: number;
   yaw: number;
+  twist: number;
   roll: number;
-  fade: Fade;
 }>;
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -73,29 +63,6 @@ export const heroBox = (viewport: Viewport): Box => ({
   y: viewport.height * HERO_BOX.y,
 });
 
-export const partFade = (rank: number, t: number): number =>
-  clamp01(
-    (t - (FADE.first + (FADE.spread * rank) / (PARTS.length - 1))) / FADE.length
-  );
-
-export const fadeAt = (t: number): Fade => {
-  const fade: Record<Part, number> = {
-    ArmL: 0,
-    Boots: 0,
-    PoleL: 0,
-    Shins: 0,
-    SkiL: 0,
-    Thighs: 0,
-    Torso: 0,
-  };
-
-  PARTS.forEach((part, rank) => {
-    fade[part] = partFade(rank, t);
-  });
-
-  return fade;
-};
-
 export const runPose = (heading: number): Pose => ({
   arms: RUN_POSE.arms,
   crouch:
@@ -111,10 +78,10 @@ export const rollAt = (heading: number): number =>
 export const runFrame = (rider: Start): DropIn => ({
   box: { size: RIDER_SIZE, x: rider.x, y: rider.y },
   camera: 1,
-  fade: fadeAt(1),
   pose: runPose(rider.heading),
   roll: rollAt(rider.heading),
   t: 1,
+  twist: 0,
   yaw: rider.heading,
 });
 
@@ -135,7 +102,6 @@ export const dropIn = (
       y: lerp(from.y, to.y, t),
     },
     camera: t,
-    fade: fadeAt(t),
     pose: {
       arms: lerp(HERO_POSE.arms, end.arms, t),
       crouch: lerp(HERO_POSE.crouch, end.crouch, t),
@@ -143,6 +109,51 @@ export const dropIn = (
     },
     roll: rollAt(to.heading) * t,
     t,
+    twist: 0,
     yaw: lerp(HERO_CAMERA.yaw, to.heading, t),
   };
+};
+
+export const GAZE = {
+  follow: 0.12,
+  lean: 0.12,
+  rest: 0.001,
+  twist: 0.3,
+  yaw: 0.35,
+} as const;
+
+export type Gaze = Readonly<{ x: number; y: number }>;
+
+export const NO_GAZE: Gaze = { x: 0, y: 0 };
+
+const clampUnit = (value: number): number => Math.min(1, Math.max(-1, value));
+
+export const gazeAt = (pointer: Point, box: Box, viewport: Viewport): Gaze => ({
+  x: clampUnit((pointer.x - box.x) / Math.max(1, viewport.width / 2)),
+  y: clampUnit((pointer.y - box.y) / Math.max(1, viewport.height / 2)),
+});
+
+export const easeGaze = (current: Gaze, target: Gaze): Gaze => ({
+  x: lerp(current.x, target.x, GAZE.follow),
+  y: lerp(current.y, target.y, GAZE.follow),
+});
+
+export const gazeSettled = (current: Gaze, target: Gaze): boolean =>
+  Math.abs(current.x - target.x) < GAZE.rest &&
+  Math.abs(current.y - target.y) < GAZE.rest;
+
+export const withGaze = (frame: DropIn, gaze: Gaze): DropIn => {
+  const weight = 1 - frame.t;
+
+  return weight === 0
+    ? frame
+    : {
+        ...frame,
+        pose: {
+          ...frame.pose,
+          lean: frame.pose.lean - gaze.y * GAZE.lean * weight,
+        },
+        twist: frame.twist - gaze.x * GAZE.twist * weight,
+        yaw: frame.yaw - gaze.x * GAZE.yaw * weight,
+      };
 };

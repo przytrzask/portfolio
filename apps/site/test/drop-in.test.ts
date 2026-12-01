@@ -6,9 +6,15 @@ import {
   CARVE_CROUCH,
   dropDistance,
   dropIn,
+  easeGaze,
+  GAZE,
+  type Gaze,
+  gazeAt,
+  gazeSettled,
   handoffScroll,
   heroBox,
   inDropIn,
+  NO_GAZE,
   RIDER_SIZE,
   ROLL,
   rollAt,
@@ -17,16 +23,9 @@ import {
   runPose,
   type Start,
   type Viewport,
+  withGaze,
 } from "../src/rider/drop-in.ts";
-import {
-  HERO_CAMERA,
-  HERO_POSE,
-  PARTS,
-  premix,
-  SNOW,
-  XRAY,
-  XRAY_LINE,
-} from "../src/rider/skier-view.ts";
+import { HERO_CAMERA, HERO_POSE } from "../src/rider/skier-view.ts";
 
 const viewport = fc.record({
   height: fc.integer({ max: 2160, min: 400 }),
@@ -85,14 +84,11 @@ describe("dropIn", () => {
         expect(frame.yaw).toBe(HERO_CAMERA.yaw);
         expect(frame.roll).toBeCloseTo(0);
         expect(frame.camera).toBe(0);
-        PARTS.forEach((part) => {
-          expect(frame.fade[part]).toBe(0);
-        });
       })
     );
   });
 
-  test("ends at the rider's start point and heading, rider sized, solid and top-down", () => {
+  test("ends at the rider's start point and heading, rider sized and top-down", () => {
     fc.assert(
       fc.property(
         stage,
@@ -112,9 +108,6 @@ describe("dropIn", () => {
           expect(frame.roll).toBe(rollAt(subject.to.heading));
           expect(frame.camera).toBe(1);
           expect(frame.yaw).toBe(subject.to.heading);
-          PARTS.forEach((part) => {
-            expect(frame.fade[part]).toBe(1);
-          });
         }
       )
     );
@@ -167,30 +160,6 @@ describe("dropIn", () => {
 
         sizes.slice(1).forEach((size, index) => {
           expect(size).toBeLessThanOrEqual((sizes[index] ?? size) + 1e-9);
-        });
-      })
-    );
-  });
-
-  test("every part fades from x-ray to solid in rank order, skis first and poles last", () => {
-    fc.assert(
-      fc.property(stage, scrolls, (subject, ys) => {
-        const frames = ys.map((y) => at(y, subject).fade);
-
-        frames.forEach((fade, index) => {
-          PARTS.forEach((part, rank) => {
-            const value = fade[part];
-            const before = frames[index - 1]?.[part] ?? 0;
-            const lower = PARTS[rank - 1];
-
-            expect(value).toBeGreaterThanOrEqual(0);
-            expect(value).toBeLessThanOrEqual(1);
-            expect(value).toBeGreaterThanOrEqual(before);
-
-            if (lower !== undefined) {
-              expect(fade[lower]).toBeGreaterThanOrEqual(value);
-            }
-          });
         });
       })
     );
@@ -250,11 +219,90 @@ describe("dropIn", () => {
   });
 });
 
-describe("x-ray line colour", () => {
-  test("is the SVG's ink at its opacity, flattened onto snow", () => {
-    expect(XRAY_LINE).toBe(premix(XRAY.color, SNOW, XRAY.opacity));
-    expect(XRAY_LINE).toBe("#66707e");
-    expect(premix(XRAY.color, SNOW, 1)).toBe(XRAY.color);
-    expect(premix(XRAY.color, SNOW, 0)).toBe(SNOW);
+const unit = fc
+  .double({ max: 1, min: -1, noNaN: true })
+  .map((value) => value + 0);
+
+const gaze = fc.record({ x: unit, y: unit });
+
+describe("gaze", () => {
+  test("maps the pointer to -1…1 on each axis, 0 over the skier", () => {
+    fc.assert(
+      fc.property(
+        viewport,
+        fc.double({ max: 5000, min: -5000, noNaN: true }),
+        fc.double({ max: 5000, min: -5000, noNaN: true }),
+        (subject, x, y) => {
+          const box = heroBox(subject);
+          const value = gazeAt({ x, y }, box, subject);
+
+          expect(Math.abs(value.x)).toBeLessThanOrEqual(1);
+          expect(Math.abs(value.y)).toBeLessThanOrEqual(1);
+          expect(gazeAt({ x: box.x, y: box.y }, box, subject)).toEqual(NO_GAZE);
+        }
+      )
+    );
+  });
+
+  test("eases toward the target without overshooting, and settles", () => {
+    fc.assert(
+      fc.property(gaze, gaze, (from, target) => {
+        const steps: Array<Gaze> = [from];
+
+        while (
+          !gazeSettled(steps.at(-1) ?? from, target) &&
+          steps.length < 500
+        ) {
+          steps.push(easeGaze(steps.at(-1) ?? from, target));
+        }
+
+        expect(gazeSettled(steps.at(-1) ?? from, target)).toBe(true);
+        steps.forEach((step, index) => {
+          const before = steps[index - 1] ?? from;
+
+          expect(Math.abs(step.x - target.x)).toBeLessThanOrEqual(
+            Math.abs(before.x - target.x)
+          );
+          expect(Math.abs(step.y - target.y)).toBeLessThanOrEqual(
+            Math.abs(before.y - target.y)
+          );
+        });
+      })
+    );
+  });
+
+  test("turns, twists and leans away from the pointer on the hero picture", () => {
+    fc.assert(
+      fc.property(stage, gaze, (subject, value) => {
+        const frame = at(0, subject);
+        const looked = withGaze(frame, value);
+
+        expect(looked.yaw).toBeCloseTo(frame.yaw - value.x * GAZE.yaw);
+        expect(looked.twist).toBeCloseTo(-value.x * GAZE.twist);
+        expect(looked.pose.lean).toBeCloseTo(
+          frame.pose.lean - value.y * GAZE.lean
+        );
+
+        if (Math.abs(value.x) > 0.01) {
+          expect(Math.sign(looked.yaw - frame.yaw)).toBe(-Math.sign(value.x));
+        }
+      })
+    );
+  });
+
+  test("changes nothing without a pointer, and nothing once the drop-in ends", () => {
+    fc.assert(
+      fc.property(
+        stage,
+        gaze,
+        fc.double({ max: 2, min: 1, noNaN: true }),
+        (subject, value, screens) => {
+          const end = at(dropDistance(subject.viewport) * screens, subject);
+
+          expect(withGaze(at(0, subject), NO_GAZE)).toEqual(at(0, subject));
+          expect(withGaze(end, value)).toEqual(runFrame(subject.to));
+        }
+      )
+    );
   });
 });

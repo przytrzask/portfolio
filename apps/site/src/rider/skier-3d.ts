@@ -2,7 +2,6 @@ import {
   DirectionalLight,
   Group,
   HemisphereLight,
-  type Material,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -10,22 +9,11 @@ import {
   Scene,
   Vector3,
   WebGLRenderer,
-  WireframeGeometry,
 } from "three";
-import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 import type { DropIn, Viewport } from "./drop-in.ts";
-import {
-  HERO_CAMERA,
-  type Part,
-  PARTS,
-  RIG,
-  TOP_CAMERA,
-  XRAY_LINE,
-} from "./skier-view.ts";
+import { HERO_CAMERA, type Part, RIG, TOP_CAMERA } from "./skier-view.ts";
 
 export type SkierFrame = DropIn & Readonly<{ viewport: Viewport }>;
 
@@ -53,8 +41,6 @@ const VIEW_FOV =
     Math.atan(VIEW_MARGIN * Math.tan((HERO_CAMERA.fov * Math.PI) / 360)) *
     180) /
   Math.PI;
-
-type Layers = Readonly<{ solid: MeshStandardMaterial; xray: LineMaterial }>;
 
 type Rig = Readonly<{
   root: Group;
@@ -114,37 +100,13 @@ const poseRig = (rig: Rig, frame: SkierFrame): void => {
   rig.shins.rotation.x = RIG.perCrouch.shin * frame.pose.crouch;
   rig.thighs.rotation.x = RIG.perCrouch.thigh * frame.pose.crouch;
   rig.hip.rotation.x = RIG.perCrouch.hip * frame.pose.crouch + frame.pose.lean;
+  rig.hip.rotation.y = frame.twist;
   rig.arms.forEach((arm) => {
     arm.rotation.x = frame.pose.arms;
   });
   rig.pivot.rotation.z = frame.roll;
   rig.root.rotation.y = frame.yaw;
 };
-
-const layer = (): Layers => ({
-  solid: new MeshStandardMaterial({
-    flatShading: true,
-    roughness: SOLID.roughness,
-    transparent: true,
-    vertexColors: true,
-  }),
-  xray: new LineMaterial({
-    color: XRAY_LINE,
-    linewidth: 1,
-    transparent: true,
-    worldUnits: false,
-  }),
-});
-
-const layersFor = (): Readonly<Record<Part, Layers>> => ({
-  ArmL: layer(),
-  Boots: layer(),
-  PoleL: layer(),
-  Shins: layer(),
-  SkiL: layer(),
-  Thighs: layer(),
-  Torso: layer(),
-});
 
 const FRONT = new Vector3(...HERO_CAMERA.position);
 
@@ -157,8 +119,13 @@ const UP_ABOVE = new Vector3(...TOP_CAMERA.up);
 const TARGET = new Vector3(...HERO_CAMERA.target);
 
 const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
-  const layers = layersFor();
-  const disposables: Array<{ dispose: () => void }> = [];
+  const material = new MeshStandardMaterial({
+    flatShading: true,
+    roughness: SOLID.roughness,
+    vertexColors: true,
+  });
+
+  const disposables: Array<{ dispose: () => void }> = [material];
 
   const part = (name: Part): Object3D => {
     const node = gltf.scene.getObjectByName(name);
@@ -167,18 +134,9 @@ const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
       throw new Error(`skier.glb has no mesh named ${name}`);
     }
 
-    const wireframe = new WireframeGeometry(node.geometry);
-    const lines = new LineSegmentsGeometry().fromWireframeGeometry(wireframe);
-    const holder = new Group();
+    disposables.push(node.geometry);
 
-    wireframe.dispose();
-    disposables.push(lines, node.geometry);
-    holder.add(
-      new Mesh(node.geometry, layers[name].solid),
-      new LineSegments2(lines, layers[name].xray)
-    );
-
-    return holder;
+    return new Mesh(node.geometry, material);
   };
 
   const rig = buildRig(part);
@@ -252,16 +210,6 @@ const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
     renderer.setViewport(left, bottom, view, view);
     renderer.setScissor(left, bottom, view, view);
     poseRig(rig, frame);
-    PARTS.forEach((name) => {
-      const fade = frame.fade[name];
-      const { solid, xray } = layers[name];
-
-      solid.visible = fade > 0;
-      solid.opacity = fade;
-      xray.visible = fade < 1;
-      xray.opacity = 1 - fade;
-      xray.resolution.set(view, view);
-    });
     camera.position.lerpVectors(FRONT, ABOVE, frame.camera);
     camera.up.lerpVectors(UP_FRONT, UP_ABOVE, frame.camera).normalize();
     camera.lookAt(TARGET);
@@ -270,14 +218,6 @@ const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
 
   const dispose = (): void => {
     disposables.forEach((item) => item.dispose());
-    PARTS.forEach((name) => {
-      const materials: ReadonlyArray<Material> = [
-        layers[name].solid,
-        layers[name].xray,
-      ];
-
-      materials.forEach((material) => material.dispose());
-    });
     renderer.dispose();
     renderer.forceContextLoss();
   };

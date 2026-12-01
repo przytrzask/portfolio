@@ -33,7 +33,7 @@ describe("build output", () => {
     "og.png",
     "favicon.svg",
     "favicon.ico",
-    "skier-xray.svg",
+    "skier.webp",
     "models/skier.glb",
   ])("dist/client/%s exists", (file) => {
     expect(existsSync(join(client, file))).toBe(true);
