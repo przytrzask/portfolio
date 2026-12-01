@@ -40,32 +40,12 @@ export const TOP_CAMERA = {
   up: [0, 0, -1],
 } as const;
 
-export const HERO_POSE = { arms: 0.3, crouch: 0.12, lean: 0.03 } as const;
+export const HERO_POSE = { arms: -0.45, crouch: 0.12, lean: 0.03 } as const;
 
 export const HERO_BOX = { height: 0.92, width: 0.46, x: 0.74, y: 0.5 } as const;
 
-export const XRAY = { color: "#0f1b2d", opacity: 0.6 } as const;
+export const POSTER_VIEW = 1000;
 
-export const SNOW = "#e9eff7";
-
-const channels = (hex: string): ReadonlyArray<number> =>
-  [1, 3, 5].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-
-export const premix = (color: string, over: string, opacity: number): string =>
-  `#${channels(color)
-    .map((channel, index) =>
-      Math.round(
-        channel * opacity + (channels(over)[index] ?? 0) * (1 - opacity)
-      )
-        .toString(16)
-        .padStart(2, "0")
-    )
-    .join("")}`;
-
-export const XRAY_LINE = premix(XRAY.color, SNOW, XRAY.opacity);
-
-export const XRAY_VIEW = 1000;
-
-export const XRAY_FILE = "skier-xray.svg";
+export const POSTER_FILE = "skier.webp";
 
 export const MODEL_FILE = "models/skier.glb";

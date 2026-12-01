@@ -7,7 +7,7 @@ import { Depth, known, type Portfolio } from "../content/portfolio.ts";
 import { copy, HEADLINE, HEADLINE_HIGHLIGHT } from "../copy.ts";
 import { type IconName, iconView } from "../icons.ts";
 import { skiRider } from "../rider/element.ts";
-import { XRAY_FILE, XRAY_VIEW } from "../rider/skier-view.ts";
+import { POSTER_FILE, POSTER_VIEW } from "../rider/skier-view.ts";
 import { shippedHref, workHref } from "../route.ts";
 import * as styles from "../styles.ts";
 import {
@@ -114,10 +114,10 @@ const heroSkier = <Message>(h: HtmlBuilder<Message>): Html =>
     ],
     [
       h.img([
-        h.Src(`/${XRAY_FILE}`),
+        h.Src(`/${POSTER_FILE}`),
         h.Alt(""),
-        h.Width(String(XRAY_VIEW)),
-        h.Height(String(XRAY_VIEW)),
+        h.Width(String(POSTER_VIEW)),
+        h.Height(String(POSTER_VIEW)),
         h.Decoding("async"),
         h.Class(styles.heroSkierImage),
       ]),

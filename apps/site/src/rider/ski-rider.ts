@@ -6,11 +6,18 @@ import {
   type Box,
   dropDistance,
   dropIn,
+  easeGaze,
+  type Gaze,
+  gazeAt,
+  gazeSettled,
   heroBox,
   inDropIn,
+  NO_GAZE,
+  type Point,
   runFrame,
   type Start,
   type Viewport,
+  withGaze,
 } from "./drop-in.ts";
 import { SKI_RIDER_TAG } from "./element.ts";
 import {
@@ -125,11 +132,25 @@ class SkiRider extends HTMLElement {
 
   #stage: Stage | undefined;
 
+  #pointer: Point | undefined;
+
+  #gaze: Gaze = NO_GAZE;
+
   #observer: ResizeObserver | undefined;
 
   readonly #schedule = (): void => {
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(() => this.#layout());
+  };
+
+  readonly #onPointer = (event: PointerEvent): void => {
+    this.#pointer = { x: event.clientX, y: event.clientY };
+    this.#requestDraw();
+  };
+
+  readonly #onPointerLeave = (): void => {
+    this.#pointer = undefined;
+    this.#requestDraw();
   };
 
   readonly #requestDraw = (): void => {
@@ -157,6 +178,11 @@ class SkiRider extends HTMLElement {
 
     window.addEventListener("resize", this.#schedule);
     window.addEventListener("scroll", this.#requestDraw, { passive: true });
+    window.addEventListener("pointermove", this.#onPointer, { passive: true });
+    document.documentElement.addEventListener(
+      "pointerleave",
+      this.#onPointerLeave
+    );
     document.addEventListener("visibilitychange", this.#requestDraw);
     void document.fonts.ready.then(this.#schedule);
     this.#load(root);
@@ -170,6 +196,11 @@ class SkiRider extends HTMLElement {
     this.#drawFrame = 0;
     window.removeEventListener("resize", this.#schedule);
     window.removeEventListener("scroll", this.#requestDraw);
+    window.removeEventListener("pointermove", this.#onPointer);
+    document.documentElement.removeEventListener(
+      "pointerleave",
+      this.#onPointerLeave
+    );
     document.removeEventListener("visibilitychange", this.#requestDraw);
     this.#observer?.disconnect();
     this.#observer = undefined;
@@ -342,10 +373,22 @@ class SkiRider extends HTMLElement {
       return;
     }
 
-    skier.draw({
-      ...dropIn(scrollY, stage.viewport, stage.from, stage.to),
-      viewport: stage.viewport,
-    });
+    const frame = dropIn(scrollY, stage.viewport, stage.from, stage.to);
+
+    const target =
+      this.#pointer === undefined
+        ? NO_GAZE
+        : gazeAt(this.#pointer, frame.box, stage.viewport);
+
+    this.#gaze = gazeSettled(this.#gaze, target)
+      ? target
+      : easeGaze(this.#gaze, target);
+
+    skier.draw({ ...withGaze(frame, this.#gaze), viewport: stage.viewport });
+
+    if (!gazeSettled(this.#gaze, target)) {
+      this.#requestDraw();
+    }
   }
 }
 

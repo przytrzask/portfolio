@@ -111,7 +111,7 @@ describe("home page", () => {
     );
   });
 
-  test("shows one decorative x-ray skier beside the unchanged hero heading", () => {
+  test("shows one decorative solid skier beside the unchanged hero heading", () => {
     scene(
       { update, view },
       given({ route: AppRoute.Home() }),
@@ -121,7 +121,7 @@ describe("home page", () => {
       expect(selector("[data-hero-skier] img")).toHaveAttr("alt", ""),
       expect(selector("[data-hero-skier] img")).toHaveAttr(
         "src",
-        "/skier-xray.svg"
+        "/skier.webp"
       ),
       expect(selector("[data-hero-skier] img")).toHaveAttr("width", "1000"),
       expect(selector("[data-hero-skier] img")).toHaveAttr("height", "1000"),
