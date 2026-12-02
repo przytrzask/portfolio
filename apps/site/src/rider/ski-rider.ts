@@ -5,6 +5,7 @@ import { DESKTOP_QUERY } from "./boot.ts";
 import {
   type Box,
   dropDistance,
+  dropProgress,
   dropIn,
   easeGaze,
   type Gaze,
@@ -28,6 +29,7 @@ import {
   type Rect,
   trickAt,
 } from "./features.ts";
+import { placeBackdrop } from "./horizon.ts";
 import {
   type Course,
   keyframes,
@@ -439,7 +441,8 @@ class SkiRider extends HTMLElement {
         measurePanels(page, pageTop, pageBox.left),
         { end: height, start: range.start },
         kicker
-      )
+      ),
+      placeBackdrop(width, viewport.height / 2 - pageTop)
     );
 
     this.#stage = {
@@ -475,6 +478,7 @@ class SkiRider extends HTMLElement {
     this.#terrain?.draw({
       viewport: stage.viewport,
       x: stage.viewport.width / 2 - stage.left,
+      tilt: dropProgress(scrollY, stage.viewport),
       z: scrollY + stage.viewport.height / 2 - stage.top,
     });
 

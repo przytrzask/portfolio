@@ -27,16 +27,22 @@ import {
   type SceneryKind,
   TERRAIN_CAMERA,
 } from "./features.ts";
+import { type Backdrop, terrainPose } from "./horizon.ts";
 
 export type TerrainView = Readonly<{
   viewport: Viewport;
   x: number;
   z: number;
+  tilt: number;
 }>;
 
 export type Terrain3D = Readonly<{
   canvas: HTMLCanvasElement;
-  place: (kicker: Kicker | undefined, scenery: ReadonlyArray<Scenery>) => void;
+  place: (
+    kicker: Kicker | undefined,
+    scenery: ReadonlyArray<Scenery>,
+    backdrop: ReadonlyArray<Backdrop>
+  ) => void;
   draw: (view: TerrainView) => void;
   dispose: () => void;
 }>;
@@ -108,7 +114,11 @@ const glyphAtlas = (): CanvasTexture => {
   return texture;
 };
 
-const skinMaterial = (atlas: CanvasTexture, palette: Palette): ShaderMaterial =>
+const skinMaterial = (
+  atlas: CanvasTexture,
+  palette: Palette,
+  glyph = 1
+): ShaderMaterial =>
   new ShaderMaterial({
     fragmentShader: `
       uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble;
@@ -131,7 +141,7 @@ const skinMaterial = (atlas: CanvasTexture, palette: Palette): ShaderMaterial =>
       }`,
     uniforms: {
       atlas: { value: atlas },
-      cell: { value: [SKIN.cell.width, SKIN.cell.height] },
+      cell: { value: [SKIN.cell.width * glyph, SKIN.cell.height * glyph] },
       count: { value: SKIN.glyphs.length },
       ink: { value: new Color(palette.ink) },
       paper: { value: new Color(palette.paper) },
@@ -413,21 +423,41 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const stone = skinMaterial(atlas, STONE);
   const scene = new Scene();
   const features = new Group();
-  const camera = new PerspectiveCamera(60, 1, 1, 10_000);
+  const backdrop = new Group();
+  const camera = new PerspectiveCamera(60, 1, 1, 20_000);
+  const skins = new Map<string, ShaderMaterial>();
+
+  const skinFor = (palette: Palette, glyph: number): ShaderMaterial => {
+    const key = `${palette.ink}:${glyph}`;
+    const found = skins.get(key);
+
+    if (found !== undefined) {
+      return found;
+    }
+
+    const made = skinMaterial(atlas, palette, glyph);
+
+    skins.set(key, made);
+
+    return made;
+  };
+
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
   const size = { height: 0, width: 0 };
 
   renderer.setPixelRatio(Math.min(MAX_PIXEL_RATIO, pixelRatio));
   renderer.setClearColor(0x000000, 0);
-  scene.add(features);
+  scene.add(features, backdrop);
 
   const clear = (): void => {
-    features.children.forEach((child) => {
-      if (child instanceof Mesh) {
-        child.geometry.dispose();
-      }
+    [features, backdrop].forEach((group) => {
+      group.children.forEach((child) => {
+        if (child instanceof Mesh) {
+          child.geometry.dispose();
+        }
+      });
+      group.clear();
     });
-    features.clear();
   };
 
   const add = (
@@ -435,20 +465,35 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     x: number,
     z: number,
     heading: number,
-    skin: ShaderMaterial = material
+    skin: ShaderMaterial = material,
+    into: Group = features
   ): void => {
     const mesh = new Mesh(geometry, skin);
 
     mesh.position.set(x, 0, z);
     mesh.rotation.y = heading;
-    features.add(mesh);
+    into.add(mesh);
   };
 
   const place = (
     kicker: Kicker | undefined,
-    scenery: ReadonlyArray<Scenery>
+    scenery: ReadonlyArray<Scenery>,
+    far: ReadonlyArray<Backdrop>
   ): void => {
     clear();
+
+    far.forEach((item) => {
+      BUILD[item.kind](item).forEach((part) =>
+        add(
+          part,
+          item.x,
+          item.y,
+          item.heading,
+          skinFor(item.kind === "tree" ? PINE : STONE, item.glyph),
+          backdrop
+        )
+      );
+    });
 
     if (kicker !== undefined) {
       add(
@@ -477,6 +522,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const draw = (view: TerrainView): void => {
     const { viewport } = view;
     const eye = viewport.height * TERRAIN_CAMERA.height;
+    const pose = terrainPose(viewport, view, view.tilt);
 
     if (viewport.width !== size.width || viewport.height !== size.height) {
       size.width = viewport.width;
@@ -486,10 +532,11 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
 
     camera.fov = (2 * Math.atan(viewport.height / 2 / eye) * 180) / Math.PI;
     camera.aspect = viewport.width / viewport.height;
-    camera.position.set(view.x, eye, view.z);
-    camera.up.set(0, 0, -1);
-    camera.lookAt(view.x, 0, view.z);
+    camera.position.set(...pose.position);
+    camera.up.set(...pose.up).normalize();
+    camera.lookAt(...pose.target);
     camera.updateProjectionMatrix();
+    backdrop.visible = view.tilt < 1;
     renderer.render(scene, camera);
   };
 
@@ -498,6 +545,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     material.dispose();
     pine.dispose();
     stone.dispose();
+    skins.forEach((skin) => skin.dispose());
     atlas.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
