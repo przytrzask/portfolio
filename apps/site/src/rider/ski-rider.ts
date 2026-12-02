@@ -29,7 +29,7 @@ import {
   type Rect,
   trickAt,
 } from "./features.ts";
-import { placeBackdrop } from "./horizon.ts";
+import { type BackdropTone, placeBackdrop, placeRidges } from "./horizon.ts";
 import {
   type Course,
   keyframes,
@@ -61,6 +61,16 @@ const PANEL_SELECTOR = "[data-side] .shadow-dither";
 const MODEL_URL = `/${MODEL_FILE}`;
 
 const GAP_ID = "air-gap";
+
+const HERO_TONES = new Map<string, BackdropTone>([
+  ["draft", "draft"],
+  ["flat", "flat"],
+]);
+
+const heroTone = (): BackdropTone =>
+  HERO_TONES.get(
+    new URLSearchParams(window.location.search).get("hero") ?? ""
+  ) ?? "full";
 
 const SHADOW = { length: 64, opacity: 0.45, shift: 150, shrink: 0.45 } as const;
 
@@ -442,7 +452,10 @@ class SkiRider extends HTMLElement {
         { end: height, start: range.start },
         kicker
       ),
-      placeBackdrop(width, viewport.height / 2 - pageTop)
+      placeBackdrop(width, viewport.height / 2 - pageTop, heroTone()),
+      heroTone() === "flat"
+        ? placeRidges(width, viewport.height / 2 - pageTop, viewport)
+        : []
     );
 
     this.#stage = {

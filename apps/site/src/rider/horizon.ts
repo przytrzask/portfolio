@@ -11,6 +11,8 @@ export const HORIZON = {
   rise: 0.3,
 } as const;
 
+export type BackdropTone = "full" | "draft" | "flat";
+
 export type BackdropRow = Readonly<{
   count: number;
   depth: Readonly<{ min: number; max: number }>;
@@ -105,13 +107,24 @@ export const terrainPose = (
   };
 };
 
-export type Backdrop = Scenery & Readonly<{ glyph: number }>;
+export type Backdrop = Scenery &
+  Readonly<{ glyph: number; tone: BackdropTone }>;
+
+const ROWS = {
+  draft: BACKDROP.filter((row) => row.kind === "mountain"),
+  flat: [],
+  full: BACKDROP,
+} as const satisfies Record<BackdropTone, ReadonlyArray<BackdropRow>>;
+
+export const backdropRows = (tone: BackdropTone): ReadonlyArray<BackdropRow> =>
+  ROWS[tone];
 
 export const placeBackdrop = (
   width: number,
-  horizonZ: number
+  horizonZ: number,
+  tone: BackdropTone = "full"
 ): ReadonlyArray<Backdrop> =>
-  BACKDROP.flatMap((row, rowIndex) =>
+  backdropRows(tone).flatMap((row, rowIndex) =>
     Array.from({ length: row.count }, (_, index): Backdrop => {
       const seed = Math.imul(rowIndex + 1, 2_654_435_761) ^ (index * 40_503);
       const roll = (salt: number): number => random(seed ^ salt);
@@ -125,8 +138,68 @@ export const placeBackdrop = (
         kind: row.kind,
         seed,
         size,
+        tone,
         x: width / 2 + (along - 0.5) * width * row.spread,
         y: horizonZ - lerp(row.depth.min, row.depth.max, roll(5)),
       };
     })
   );
+
+export type Ridge = Readonly<{
+  z: number;
+  x: number;
+  width: number;
+  height: number;
+  glyph: number;
+  light: number;
+  faint: boolean;
+  seed: number;
+}>;
+
+export const RIDGES = [
+  { depth: 4200, faint: true, glyph: 6, light: 0.85, rise: 0.42 },
+  { depth: 2600, faint: false, glyph: 3.6, light: 0.62, rise: 0.3 },
+  { depth: 1500, faint: false, glyph: 2.1, light: 0.4, rise: 0.17 },
+] as const;
+
+const RIDGE_POINTS = 28;
+
+const FOV_HALF = 0.5 / TERRAIN_CAMERA.height;
+
+export const placeRidges = (
+  width: number,
+  horizonZ: number,
+  viewport: Viewport
+): ReadonlyArray<Ridge> =>
+  RIDGES.map((layer, index) => ({
+    faint: layer.faint,
+    glyph: layer.glyph,
+    height: layer.rise * 2 * layer.depth * FOV_HALF,
+    light: layer.light,
+    seed: Math.imul(index + 7, 2_246_822_519),
+    width:
+      2.4 *
+      layer.depth *
+      FOV_HALF *
+      Math.max(1, viewport.width / viewport.height),
+    x: width / 2,
+    z: horizonZ - layer.depth,
+  }));
+
+export const ridgeProfile = (
+  ridge: Ridge
+): ReadonlyArray<readonly [number, number]> => {
+  const peaks = Array.from({ length: RIDGE_POINTS + 1 }, (_, index) => {
+    const t = index / RIDGE_POINTS;
+    const swell = Math.sin(Math.PI * t) ** 0.6;
+    const crag = 0.35 + 0.65 * random(ridge.seed ^ (index * 977));
+    const peak = index % 2 === 0 ? crag : crag * 0.55;
+
+    return [
+      (t - 0.5) * ridge.width,
+      index === 0 || index === RIDGE_POINTS ? 0 : ridge.height * swell * peak,
+    ] as const;
+  });
+
+  return peaks;
+};

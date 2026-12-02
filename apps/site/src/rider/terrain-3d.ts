@@ -12,6 +12,8 @@ import {
   PerspectiveCamera,
   Scene,
   ShaderMaterial,
+  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its flat outline mesh ShapeGeometry
+  ShapeGeometry,
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
   Shape,
   Vector3,
@@ -27,7 +29,12 @@ import {
   type SceneryKind,
   TERRAIN_CAMERA,
 } from "./features.ts";
-import { type Backdrop, terrainPose } from "./horizon.ts";
+import {
+  type Backdrop,
+  type Ridge,
+  ridgeProfile,
+  terrainPose,
+} from "./horizon.ts";
 
 export type TerrainView = Readonly<{
   viewport: Viewport;
@@ -41,7 +48,8 @@ export type Terrain3D = Readonly<{
   place: (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    backdrop: ReadonlyArray<Backdrop>
+    backdrop: ReadonlyArray<Backdrop>,
+    ridges: ReadonlyArray<Ridge>
   ) => void;
   draw: (view: TerrainView) => void;
   dispose: () => void;
@@ -58,6 +66,14 @@ type Palette = Readonly<{ ink: number; paper: number; shade: number }>;
 const SNOW: Palette = { ink: 0x0f1b2d, paper: 0xffffff, shade: 0xe9eff7 };
 
 const PINE: Palette = { ink: 0x1d5b36, paper: 0xe4f2e6, shade: 0xa9d1b2 };
+
+const DRAFT: Palette = { ink: 0x9fb2cf, paper: 0xe9eff7, shade: 0xdbe4f0 };
+
+const DRAFT_SNOW: Palette = {
+  ink: 0xb8c8e2,
+  paper: 0xf4f7fb,
+  shade: 0xe3eaf3,
+};
 
 const STONE: Palette = { ink: 0x3a5a8c, paper: 0xdfe6ee, shade: 0xb4c1d2 };
 
@@ -117,17 +133,19 @@ const glyphAtlas = (): CanvasTexture => {
 const skinMaterial = (
   atlas: CanvasTexture,
   palette: Palette,
-  glyph = 1
+  glyph = 1,
+  snow: Palette = SNOW,
+  flat = -1
 ): ShaderMaterial =>
   new ShaderMaterial({
     fragmentShader: `
-      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble;
+      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble; uniform float fixedLight;
       uniform vec3 sun; uniform vec3 ink; uniform vec3 paper; uniform vec3 shade;
       uniform vec3 snowInk; uniform vec3 snowPaper; uniform vec3 snowShade;
       varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
       void main() {
         vec3 n = normalize(vNormal);
-        float light = clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
+        float light = fixedLight >= 0.0 ? fixedLight : clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
         vec3 a = abs(n);
         vec2 p = a.y > a.x && a.y > a.z ? vWorld.xz : (a.x > a.z ? vWorld.zy : vWorld.xy);
         vec2 f = fract(p / cell);
@@ -146,10 +164,11 @@ const skinMaterial = (
       ink: { value: new Color(palette.ink) },
       paper: { value: new Color(palette.paper) },
       shade: { value: new Color(palette.shade) },
-      snowInk: { value: new Color(SNOW.ink) },
-      snowPaper: { value: new Color(SNOW.paper) },
-      snowShade: { value: new Color(SNOW.shade) },
-      wobble: { value: CAP.wobble },
+      snowInk: { value: new Color(snow.ink) },
+      snowPaper: { value: new Color(snow.paper) },
+      snowShade: { value: new Color(snow.shade) },
+      fixedLight: { value: flat },
+      wobble: { value: CAP.wobble * glyph },
       sun: { value: new Vector3(...SKIN.sun).normalize() },
     },
     vertexShader: `
@@ -163,6 +182,28 @@ const skinMaterial = (
         gl_Position = projectionMatrix * viewMatrix * world;
       }`,
   });
+
+const RIDGE_CAP = 0.5;
+
+const ridgeGeometry = (ridge: Ridge): BufferGeometry => {
+  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
+  const outline = new Shape();
+
+  ridgeProfile(ridge).forEach(([x, y], index) => {
+    if (index === 0) {
+      outline.moveTo(x, y);
+    } else {
+      outline.lineTo(x, y);
+    }
+  });
+  outline.closePath();
+
+  return withCap(
+    // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its flat outline mesh ShapeGeometry
+    new ShapeGeometry(outline),
+    ridge.height * RIDGE_CAP
+  );
+};
 
 const kickerGeometry = (): BufferGeometry => {
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
@@ -427,15 +468,19 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const camera = new PerspectiveCamera(60, 1, 1, 20_000);
   const skins = new Map<string, ShaderMaterial>();
 
-  const skinFor = (palette: Palette, glyph: number): ShaderMaterial => {
-    const key = `${palette.ink}:${glyph}`;
+  const skinFor = (
+    palette: Palette,
+    glyph: number,
+    snow: Palette
+  ): ShaderMaterial => {
+    const key = `${palette.ink}:${glyph}:${snow.ink}`;
     const found = skins.get(key);
 
     if (found !== undefined) {
       return found;
     }
 
-    const made = skinMaterial(atlas, palette, glyph);
+    const made = skinMaterial(atlas, palette, glyph, snow);
 
     skins.set(key, made);
 
@@ -478,9 +523,28 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const place = (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    far: ReadonlyArray<Backdrop>
+    far: ReadonlyArray<Backdrop>,
+    ridges: ReadonlyArray<Ridge>
   ): void => {
     clear();
+
+    ridges.forEach((ridge) => {
+      const key = `ridge:${ridge.glyph}:${ridge.light}:${ridge.faint}`;
+      const found = skins.get(key);
+
+      const skin =
+        found ??
+        skinMaterial(
+          atlas,
+          ridge.faint ? DRAFT : STONE,
+          ridge.glyph,
+          ridge.faint ? DRAFT_SNOW : SNOW,
+          ridge.light
+        );
+
+      skins.set(key, skin);
+      add(ridgeGeometry(ridge), ridge.x, ridge.z, 0, skin, backdrop);
+    });
 
     far.forEach((item) => {
       BUILD[item.kind](item).forEach((part) =>
@@ -489,7 +553,9 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
           item.x,
           item.y,
           item.heading,
-          skinFor(item.kind === "tree" ? PINE : STONE, item.glyph),
+          item.tone === "draft"
+            ? skinFor(DRAFT, item.glyph, DRAFT_SNOW)
+            : skinFor(item.kind === "tree" ? PINE : STONE, item.glyph, SNOW),
           backdrop
         )
       );
