@@ -5,6 +5,7 @@ import {
   ConeGeometry,
   CylinderGeometry,
   ExtrudeGeometry,
+  Float32BufferAttribute,
   Group,
   IcosahedronGeometry,
   Mesh,
@@ -43,11 +44,31 @@ export type Terrain3D = Readonly<{
 const SKIN = {
   cell: { height: 11, width: 7 },
   glyphs: ".:-=+*#%@",
-  ink: 0x0f1b2d,
-  paper: 0xffffff,
-  shade: 0xe9eff7,
   sun: [-1, 0.75, -0.55],
 } as const;
+
+type Palette = Readonly<{ ink: number; paper: number; shade: number }>;
+
+const SNOW: Palette = { ink: 0x0f1b2d, paper: 0xffffff, shade: 0xe9eff7 };
+
+const PINE: Palette = { ink: 0x1d5b36, paper: 0xe4f2e6, shade: 0xa9d1b2 };
+
+const STONE: Palette = { ink: 0x3a5a8c, paper: 0xdfe6ee, shade: 0xb4c1d2 };
+
+const CAP = { mountain: 0.55, rock: 0.75, tree: 0.62, wobble: 4 } as const;
+
+const NO_CAP = 1e6;
+
+const withCap = (geometry: BufferGeometry, line: number): BufferGeometry => {
+  const count = geometry.getAttribute("position").count;
+
+  geometry.setAttribute(
+    "capLine",
+    new Float32BufferAttribute(new Float32Array(count).fill(line), 1)
+  );
+
+  return geometry;
+};
 
 const MAX_PIXEL_RATIO = 2;
 
@@ -87,12 +108,13 @@ const glyphAtlas = (): CanvasTexture => {
   return texture;
 };
 
-const skinMaterial = (atlas: CanvasTexture): ShaderMaterial =>
+const skinMaterial = (atlas: CanvasTexture, palette: Palette): ShaderMaterial =>
   new ShaderMaterial({
     fragmentShader: `
-      uniform sampler2D atlas; uniform float count; uniform vec2 cell;
+      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble;
       uniform vec3 sun; uniform vec3 ink; uniform vec3 paper; uniform vec3 shade;
-      varying vec3 vWorld; varying vec3 vNormal;
+      uniform vec3 snowInk; uniform vec3 snowPaper; uniform vec3 snowShade;
+      varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
       void main() {
         vec3 n = normalize(vNormal);
         float light = clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
@@ -101,20 +123,30 @@ const skinMaterial = (atlas: CanvasTexture): ShaderMaterial =>
         vec2 f = fract(p / cell);
         float index = floor(clamp(1.0 - light, 0.0, 0.999) * count);
         float glyph = texture2D(atlas, vec2((index + f.x) / count, 1.0 - f.y)).r;
-        gl_FragColor = vec4(mix(mix(paper, shade, 1.0 - light), ink, glyph), 1.0);
+        float jag = wobble * sin(vWorld.x * 0.35) * sin(vWorld.z * 0.29);
+        float snow = step(vCap, vWorld.y + jag);
+        vec3 tone = mix(mix(paper, shade, 1.0 - light), ink, glyph);
+        vec3 cap = mix(mix(snowPaper, snowShade, 1.0 - light), snowInk, glyph);
+        gl_FragColor = vec4(mix(tone, cap, snow), 1.0);
       }`,
     uniforms: {
       atlas: { value: atlas },
       cell: { value: [SKIN.cell.width, SKIN.cell.height] },
       count: { value: SKIN.glyphs.length },
-      ink: { value: new Color(SKIN.ink) },
-      paper: { value: new Color(SKIN.paper) },
-      shade: { value: new Color(SKIN.shade) },
+      ink: { value: new Color(palette.ink) },
+      paper: { value: new Color(palette.paper) },
+      shade: { value: new Color(palette.shade) },
+      snowInk: { value: new Color(SNOW.ink) },
+      snowPaper: { value: new Color(SNOW.paper) },
+      snowShade: { value: new Color(SNOW.shade) },
+      wobble: { value: CAP.wobble },
       sun: { value: new Vector3(...SKIN.sun).normalize() },
     },
     vertexShader: `
-      varying vec3 vWorld; varying vec3 vNormal;
+      attribute float capLine;
+      varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
       void main() {
+        vCap = capLine;
         vec4 world = modelMatrix * vec4(position, 1.0);
         vWorld = world.xyz;
         vNormal = normalize(mat3(modelMatrix) * normal);
@@ -221,7 +253,7 @@ const rockGeometry = (item: Scenery): BufferGeometry => {
   );
   geometry.translate(0, item.height * 0.45, 0);
 
-  return geometry;
+  return withCap(geometry, item.height * 1.45 * CAP.rock);
 };
 
 const peak = (
@@ -235,7 +267,10 @@ const peak = (
 
   cone.translate(0, height / 2, 0);
 
-  return jitter(cone, item.seed ^ salt, PEAK_JITTER, true);
+  return withCap(
+    jitter(cone, item.seed ^ salt, PEAK_JITTER, true),
+    height * CAP.mountain
+  );
 };
 
 const SHOULDERS = [
@@ -313,12 +348,14 @@ const tree = (
 
   trunk.translate(0, height * 0.15, 0);
 
+  const tierHeight = (height * 0.85) / tiers + height * 0.12;
+  const top = height * (0.2 + (0.75 * (tiers - 1)) / tiers) + tierHeight;
+
   return [
     trunk,
     ...Array.from({ length: tiers }, (_, tier) => {
       const t = tier / tiers;
       const tierRadius = radius * (1 - t * 0.55);
-      const tierHeight = (height * 0.85) / tiers + height * 0.12;
 
       const cone = star(
         new ConeGeometry(tierRadius, tierHeight, TREE.points * 2, 1, true)
@@ -332,7 +369,7 @@ const tree = (
 
       return jitter(cone, seed ^ (tier * 31 + 7), PEAK_JITTER, false);
     }),
-  ];
+  ].map((part) => withCap(part, top * CAP.tree));
 };
 
 const grove = (item: Scenery): ReadonlyArray<BufferGeometry> =>
@@ -371,7 +408,9 @@ const BUILD = {
 
 export const createTerrain = (pixelRatio: number): Terrain3D => {
   const atlas = glyphAtlas();
-  const material = skinMaterial(atlas);
+  const material = skinMaterial(atlas, SNOW);
+  const pine = skinMaterial(atlas, PINE);
+  const stone = skinMaterial(atlas, STONE);
   const scene = new Scene();
   const features = new Group();
   const camera = new PerspectiveCamera(60, 1, 1, 10_000);
@@ -395,9 +434,10 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     geometry: BufferGeometry,
     x: number,
     z: number,
-    heading: number
+    heading: number,
+    skin: ShaderMaterial = material
   ): void => {
-    const mesh = new Mesh(geometry, material);
+    const mesh = new Mesh(geometry, skin);
 
     mesh.position.set(x, 0, z);
     mesh.rotation.y = heading;
@@ -411,13 +451,26 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     clear();
 
     if (kicker !== undefined) {
-      add(kickerGeometry(), kicker.x, kicker.lip, kicker.heading);
+      add(
+        withCap(kickerGeometry(), NO_CAP),
+        kicker.x,
+        kicker.lip,
+        kicker.heading
+      );
     }
 
     scenery.forEach((item) => {
       const parts = BUILD[item.kind](item);
 
-      parts.forEach((part) => add(part, item.x, item.y, item.heading));
+      parts.forEach((part) =>
+        add(
+          part,
+          item.x,
+          item.y,
+          item.heading,
+          item.kind === "tree" ? pine : stone
+        )
+      );
     });
   };
 
@@ -443,6 +496,8 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const dispose = (): void => {
     clear();
     material.dispose();
+    pine.dispose();
+    stone.dispose();
     atlas.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
