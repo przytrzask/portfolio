@@ -94,3 +94,28 @@ export const rasterize = (pixels: Pixels): ReadonlyArray<ReadonlyArray<Cell>> =>
         : { glyph: fillGlyph(luma(color)), tone: "fill" };
     })
   );
+
+export const RAMP = [".", ":", "-", "=", "+", "*", "#", "%", "@"] as const;
+
+const rampGlyph = (shade: number): string =>
+  RAMP[
+    Math.min(
+      RAMP.length - 1,
+      Math.floor(
+        Math.min(1, Math.max(0, (1 - shade) / ASCII.dark)) * RAMP.length
+      )
+    )
+  ] ?? BLANK;
+
+export const rasterizeRamp = (
+  pixels: Pixels
+): ReadonlyArray<ReadonlyArray<Cell>> =>
+  Array.from({ length: pixels.rows }, (_row, y) =>
+    Array.from({ length: pixels.cols }, (_col, x): Cell => {
+      const color = at(pixels.color, pixels, x, y);
+
+      return color[3] === 0
+        ? { glyph: BLANK, tone: "blank" }
+        : { glyph: rampGlyph(luma(color)), tone: "edge" };
+    })
+  );
