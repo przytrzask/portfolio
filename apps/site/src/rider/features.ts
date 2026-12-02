@@ -147,51 +147,213 @@ export const placeKicker = (
       };
 };
 
-export type Cells = Readonly<{ width: number; height: number }>;
-
-export const CELL: Cells = { height: 10, width: 6 };
-
-export const KICKER_CAMERA = { height: 0.8 } as const;
-
-export type Grid = Readonly<{
-  left: number;
-  top: number;
-  cols: number;
-  rows: number;
-}>;
-
-export const kickerGrid = (
-  center: Readonly<{ x: number; y: number }>,
-  viewport: Readonly<{ width: number; height: number }>
-): Grid | undefined => {
-  const eye = viewport.height * KICKER_CAMERA.height;
-  const length = KICKER.ramp + KICKER.table;
-  const reach = Math.hypot(length, KICKER.width) / 2;
-
-  const lean =
-    (KICKER.height *
-      Math.hypot(
-        center.x - viewport.width / 2,
-        center.y - viewport.height / 2
-      )) /
-    Math.max(1, eye - KICKER.height);
-
-  const radius = reach * 1.1 + lean + CELL.height;
-  const left = Math.floor((center.x - radius) / CELL.width) * CELL.width;
-  const top = Math.floor((center.y - radius) / CELL.height) * CELL.height;
-  const cols = Math.ceil((center.x + radius - left) / CELL.width);
-  const rows = Math.ceil((center.y + radius - top) / CELL.height);
-
-  const visible =
-    left < viewport.width &&
-    top < viewport.height &&
-    left + cols * CELL.width > 0 &&
-    top + rows * CELL.height > 0;
-
-  return visible ? { cols, left, rows, top } : undefined;
-};
-
 export const kickerCenter = (kicker: Kicker): Point => ({
   x: kicker.x - (Math.sin(kicker.heading) * RAMP_FOOT) / 2,
   y: kicker.lip - (Math.cos(kicker.heading) * RAMP_FOOT) / 2,
 });
+
+export type Rect = Readonly<{
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}>;
+
+export type SceneryKind = "rock" | "mountain" | "tree";
+
+export type Scenery = Readonly<{
+  kind: SceneryKind;
+  x: number;
+  y: number;
+  size: number;
+  height: number;
+  heading: number;
+  seed: number;
+}>;
+
+export const SCENERY = {
+  clearance: 60,
+  edge: 24,
+  keep: 0.45,
+  kicker: 90,
+  margin: 20,
+  mountain: { height: 0.85, max: 160, min: 80, share: 0.25 },
+  rock: { height: 0.4, max: 34, min: 14 },
+  tree: { height: 1.3, max: 56, min: 30, share: 0.5 },
+  spacing: 110,
+} as const;
+
+export const TERRAIN_CAMERA = { height: 0.8 } as const;
+
+const PATH_STEP = 6;
+
+export const random = (seed: number): number => {
+  let value = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
+
+  value = Math.imul(value ^ (value >>> 13), 0xc2b2ae35);
+  value ^= value >>> 16;
+
+  return (value >>> 0) / 4_294_967_296;
+};
+
+const cellSeed = (col: number, row: number, salt: number): number =>
+  Math.imul(col + 1, 73_856_093) ^ Math.imul(row + 1, 19_349_663) ^ salt;
+
+export const lineDistance = (
+  course: Course,
+  point: Point,
+  reach: number
+): number => {
+  const steps = Math.max(1, Math.ceil((reach * 2) / PATH_STEP));
+
+  return Math.min(
+    ...Array.from({ length: steps + 1 }, (_, step) => {
+      const y = point.y - reach + (reach * 2 * step) / steps;
+
+      return Math.hypot(point.x - xAt(course, y), point.y - y);
+    })
+  );
+};
+
+const touches = (item: Scenery, rect: Rect, pad: number): boolean =>
+  item.x + item.size + pad > rect.left &&
+  item.x - item.size - pad < rect.right &&
+  item.y + item.size + pad > rect.top &&
+  item.y - item.size - pad < rect.bottom;
+
+export const sceneryFits = (
+  course: Course,
+  blocked: ReadonlyArray<Rect>,
+  kicker: Kicker | undefined,
+  item: Scenery
+): boolean =>
+  item.x - item.size >= SCENERY.edge &&
+  item.x + item.size <= course.width - SCENERY.edge &&
+  lineDistance(course, item, item.size + SCENERY.clearance) >=
+    item.size + SCENERY.clearance &&
+  blocked.every((rect) => !touches(item, rect, SCENERY.margin + item.height)) &&
+  (kicker === undefined ||
+    Math.hypot(
+      item.x - kickerCenter(kicker).x,
+      item.y - kickerCenter(kicker).y
+    ) >=
+      item.size + SCENERY.kicker);
+
+const LINE_REACH = 280;
+
+const KINDS: ReadonlyArray<SceneryKind> = ["mountain", "tree", "rock"];
+
+const roomFor = (
+  course: Course,
+  blocked: ReadonlyArray<Rect>,
+  kicker: Kicker | undefined,
+  point: Point,
+  kind: SceneryKind
+): number => {
+  const rise = 1 + SCENERY[kind].height;
+  const center = kicker === undefined ? undefined : kickerCenter(kicker);
+
+  return Math.min(
+    point.x - SCENERY.edge,
+    course.width - SCENERY.edge - point.x,
+    lineDistance(course, point, LINE_REACH) - SCENERY.clearance,
+    ...blocked.map(
+      (rect) =>
+        (Math.max(
+          rect.left - point.x,
+          point.x - rect.right,
+          rect.top - point.y,
+          point.y - rect.bottom
+        ) -
+          SCENERY.margin) /
+        rise
+    ),
+    center === undefined
+      ? Number.POSITIVE_INFINITY
+      : Math.hypot(point.x - center.x, point.y - center.y) - SCENERY.kicker
+  );
+};
+
+export const placeScenery = (
+  course: Course,
+  blocked: ReadonlyArray<Rect>,
+  span: Range,
+  kicker: Kicker | undefined
+): ReadonlyArray<Scenery> => {
+  const cols = Math.floor(course.width / SCENERY.spacing);
+  const firstRow = Math.ceil(span.start / SCENERY.spacing);
+  const lastRow = Math.floor(span.end / SCENERY.spacing);
+
+  return Array.from(
+    { length: Math.max(0, lastRow - firstRow + 1) },
+    (_, index) => firstRow + index
+  )
+    .flatMap((row) =>
+      Array.from({ length: cols }, (_, col): ReadonlyArray<Scenery> => {
+        const roll = (salt: number): number => random(cellSeed(col, row, salt));
+
+        const point = {
+          x: (col + 0.15 + roll(6) * 0.7) * SCENERY.spacing,
+          y: (row + 0.15 + roll(7) * 0.7) * SCENERY.spacing,
+        };
+
+        if (
+          roll(1) >= SCENERY.keep ||
+          point.y < span.start ||
+          point.y > span.end
+        ) {
+          return [];
+        }
+
+        const wanted: SceneryKind =
+          roll(2) < SCENERY.mountain.share
+            ? "mountain"
+            : roll(2) < SCENERY.mountain.share + SCENERY.tree.share
+              ? "tree"
+              : "rock";
+
+        const kind = KINDS.slice(KINDS.indexOf(wanted)).find(
+          (candidate) =>
+            roomFor(course, blocked, kicker, point, candidate) >=
+            SCENERY[candidate].min
+        );
+
+        if (kind === undefined) {
+          return [];
+        }
+
+        const spec = SCENERY[kind];
+
+        const size =
+          Math.min(spec.max, roomFor(course, blocked, kicker, point, kind)) *
+          (0.85 + roll(3) * 0.15);
+
+        const item: Scenery = {
+          heading: roll(4) * Math.PI * 2,
+          height: Math.max(spec.min, size) * spec.height,
+          kind,
+          seed: cellSeed(col, row, 5),
+          size: Math.max(spec.min, size),
+          x: point.x,
+          y: point.y,
+        };
+
+        return sceneryFits(course, blocked, kicker, item) ? [item] : [];
+      })
+    )
+    .flat()
+    .toSorted((a, b) => b.size - a.size)
+    .reduce<Array<Scenery>>((kept, item) => {
+      if (
+        kept.every(
+          (other) =>
+            Math.hypot(other.x - item.x, other.y - item.y) >=
+            other.size + item.size
+        )
+      ) {
+        kept.push(item);
+      }
+
+      return kept;
+    }, []);
+};

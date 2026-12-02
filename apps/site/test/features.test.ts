@@ -4,10 +4,13 @@ import { describe, expect, test } from "vitest";
 import { runFrame } from "../src/rider/drop-in.ts";
 import {
   airRange,
-  CELL,
   KICKER,
   type Kicker,
-  kickerGrid,
+  kickerCenter,
+  lineDistance,
+  placeScenery,
+  type Rect,
+  SCENERY,
   NO_TRICK,
   placeKicker,
   type Trick,
@@ -236,51 +239,126 @@ describe("runFrame with a trick", () => {
   });
 });
 
-describe("kickerGrid", () => {
-  const viewport = fc.record({
-    height: fc.integer({ max: 2160, min: 400 }),
-    width: fc.integer({ max: 3840, min: 760 }),
+const panels = (subject: Course): ReadonlyArray<Rect> =>
+  subject.zones.map((zone) =>
+    zone.side === "left"
+      ? {
+          bottom: zone.bottom,
+          left: 0,
+          right: subject.width * 0.45,
+          top: zone.top,
+        }
+      : {
+          bottom: zone.bottom,
+          left: subject.width * 0.55,
+          right: subject.width,
+          top: zone.top,
+        }
+  );
+
+describe("placeScenery", () => {
+  const scene = placed.map(({ course: subject, range }) => {
+    const found = placeKicker(subject, range);
+    const blocked = panels(subject);
+
+    return {
+      blocked,
+      course: subject,
+      kicker: found,
+      range,
+      scenery: placeScenery(subject, blocked, range, found),
+    };
   });
 
-  test("snaps to whole cells and covers the kicker's footprint", () => {
+  test("keeps every rock and mountain off the line, the panels and the kicker", () => {
     fc.assert(
       fc.property(
-        viewport,
-        fc.double({ max: 1, min: 0, noNaN: true }),
-        (subject, at) => {
-          const center = { x: subject.width * at, y: subject.height * at };
-          const grid = kickerGrid(center, subject);
+        scene,
+        ({ blocked, course: subject, kicker: found, range, scenery }) => {
+          for (const item of scenery) {
+            const reach = item.size + SCENERY.clearance;
 
-          expect(grid).toBeDefined();
+            expect(lineDistance(subject, item, reach)).toBeGreaterThanOrEqual(
+              reach
+            );
+            expect(item.x - item.size).toBeGreaterThanOrEqual(SCENERY.edge);
+            expect(item.x + item.size).toBeLessThanOrEqual(
+              subject.width - SCENERY.edge
+            );
+            expect(item.y).toBeGreaterThanOrEqual(range.start);
+            expect(item.y).toBeLessThanOrEqual(range.end);
 
-          if (grid === undefined) {
-            return;
+            for (const rect of blocked) {
+              const pad = item.size + SCENERY.margin + item.height;
+
+              expect(
+                item.x + pad <= rect.left ||
+                  item.x - pad >= rect.right ||
+                  item.y + pad <= rect.top ||
+                  item.y - pad >= rect.bottom
+              ).toBe(true);
+            }
+
+            if (found !== undefined) {
+              const center = kickerCenter(found);
+
+              expect(
+                Math.hypot(item.x - center.x, item.y - center.y)
+              ).toBeGreaterThanOrEqual(item.size + SCENERY.kicker);
+            }
           }
-
-          const reach =
-            Math.hypot(KICKER.ramp + KICKER.table, KICKER.width) / 2;
-
-          expect(Math.abs(grid.left % CELL.width)).toBe(0);
-          expect(Math.abs(grid.top % CELL.height)).toBe(0);
-          expect(grid.left).toBeLessThanOrEqual(center.x - reach);
-          expect(grid.top).toBeLessThanOrEqual(center.y - reach);
-          expect(grid.left + grid.cols * CELL.width).toBeGreaterThanOrEqual(
-            center.x + reach
-          );
-          expect(grid.top + grid.rows * CELL.height).toBeGreaterThanOrEqual(
-            center.y + reach
-          );
         }
-      )
+      ),
+      { numRuns: 60 }
     );
   });
 
-  test("is undefined once the kicker is off screen", () => {
-    expect(
-      kickerGrid({ x: 500, y: -1000 }, { height: 900, width: 1440 })
-    ).toBeUndefined();
-    expect(
-      kickerGrid({ x: 500, y: 2000 }, { height: 900, width: 1440 })
-    ).toBeUndefined();
+  test("never stacks two pieces on each other", () => {
+    fc.assert(
+      fc.property(scene, ({ scenery }) => {
+        scenery.forEach((item, index) => {
+          scenery.slice(index + 1).forEach((other) => {
+            expect(
+              Math.hypot(item.x - other.x, item.y - other.y)
+            ).toBeGreaterThanOrEqual(item.size + other.size);
+          });
+        });
+      }),
+      { numRuns: 60 }
+    );
+  });
+
+  test("lays out the same terrain every time", () => {
+    fc.assert(
+      fc.property(
+        scene,
+        ({ blocked, course: subject, kicker: found, range, scenery }) => {
+          expect(placeScenery(subject, blocked, range, found)).toEqual(scenery);
+        }
+      ),
+      { numRuns: 20 }
+    );
+  });
+
+  test("scatters rocks, mountains and trees on a real page", () => {
+    const zones: ReadonlyArray<Zone> = [0, 1, 2, 3, 4, 5].map((index) => ({
+      bottom: index * 600 + 540,
+      side: index % 2 === 0 ? "left" : "right",
+      top: index * 600,
+    }));
+
+    const subject = { width: 1440, zones };
+    const range = { end: 3600, start: 700 };
+
+    const scenery = placeScenery(
+      subject,
+      panels(subject),
+      range,
+      placeKicker(subject, range)
+    );
+
+    expect(scenery.some((item) => item.kind === "rock")).toBe(true);
+    expect(scenery.some((item) => item.kind === "mountain")).toBe(true);
+    expect(scenery.some((item) => item.kind === "tree")).toBe(true);
   });
 });

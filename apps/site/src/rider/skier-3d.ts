@@ -1,284 +1,27 @@
 import {
-  AmbientLight,
   DirectionalLight,
-  ExtrudeGeometry,
   Group,
   HemisphereLight,
   Mesh,
-  MeshNormalMaterial,
   MeshStandardMaterial,
   type Object3D,
-  CanvasTexture,
-  Color,
-  ShaderMaterial,
   PerspectiveCamera,
   Scene,
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
-  Shape,
   Vector3,
   WebGLRenderer,
-  WebGLRenderTarget,
 } from "three";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-import type { Pixels } from "./ascii.ts";
-import type { DropIn, Point, Viewport } from "./drop-in.ts";
-import { CELL, type Grid, KICKER, KICKER_CAMERA } from "./features.ts";
+import type { DropIn, Viewport } from "./drop-in.ts";
 import { HERO_CAMERA, type Part, RIG, TOP_CAMERA } from "./skier-view.ts";
 
 export type SkierFrame = DropIn & Readonly<{ viewport: Viewport }>;
 
-export type KickerFrame = Readonly<{
-  grid: Grid;
-  lip: Point;
-  heading: number;
-  viewport: Viewport;
-}>;
-
-export type Picture = Readonly<{
-  width: number;
-  height: number;
-  data: Uint8ClampedArray<ArrayBuffer>;
-}>;
-
 export type Skier3D = Readonly<{
   canvas: HTMLCanvasElement;
   draw: (frame: SkierFrame) => void;
-  drawKicker: (frame: KickerFrame) => Pixels;
-  drawKickerSkin: (frame: KickerFrame) => Picture;
   dispose: () => void;
 }>;
-
-const KICKER_LIGHT = {
-  ambient: 0.35,
-  sun: { intensity: 2.4, position: [-0.5, 1, -0.9] },
-} as const;
-
-const kickerGeometry = (): ExtrudeGeometry => {
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
-  const profile = new Shape();
-
-  profile.moveTo(0, 0);
-  profile.quadraticCurveTo(
-    KICKER.ramp * 0.7,
-    KICKER.height * 0.05,
-    KICKER.ramp,
-    KICKER.height
-  );
-  profile.lineTo(KICKER.ramp + KICKER.table, KICKER.height);
-  profile.lineTo(KICKER.ramp + KICKER.table, 0);
-  profile.lineTo(0, 0);
-
-  const geometry = new ExtrudeGeometry(profile, {
-    bevelEnabled: false,
-    curveSegments: 10,
-    depth: KICKER.width,
-  });
-
-  geometry.translate(-(KICKER.ramp + KICKER.table), 0, -KICKER.width / 2);
-  geometry.rotateY(-Math.PI / 2);
-
-  return geometry;
-};
-
-const SKIN = {
-  glyphs: ".:-=+*#%@",
-  cell: { height: 11, width: 7 },
-  ink: 0x0f1b2d,
-  paper: 0xffffff,
-  shade: 0xe9eff7,
-} as const;
-
-const glyphAtlas = (): CanvasTexture => {
-  const cell = { height: 64, width: 40 };
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-
-  canvas.width = cell.width * SKIN.glyphs.length;
-  canvas.height = cell.height;
-
-  if (context !== null) {
-    context.fillStyle = "#000";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "#fff";
-    context.font = `600 ${cell.height * 0.8}px ui-monospace, monospace`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    SKIN.glyphs.split("").forEach((glyph, index) => {
-      context.fillText(glyph, cell.width * (index + 0.5), cell.height / 2 + 2);
-    });
-  }
-
-  const texture = new CanvasTexture(canvas);
-
-  texture.generateMipmaps = false;
-
-  return texture;
-};
-
-const skinMaterial = (atlas: CanvasTexture): ShaderMaterial =>
-  new ShaderMaterial({
-    fragmentShader: `
-      uniform sampler2D atlas; uniform float count; uniform vec2 cell;
-      uniform vec3 sun; uniform vec3 ink; uniform vec3 paper; uniform vec3 shade;
-      varying vec3 vWorld; varying vec3 vNormal;
-      void main() {
-        vec3 n = normalize(vNormal);
-        float light = clamp(0.2 + 0.8 * max(dot(n, sun), 0.0), 0.0, 1.0);
-        vec3 a = abs(n);
-        vec2 p = a.y > a.x && a.y > a.z ? vWorld.xz : (a.x > a.z ? vWorld.zy : vWorld.xy);
-        vec2 f = fract(p / cell);
-        float index = floor(clamp(1.0 - light, 0.0, 0.999) * count);
-        float glyph = texture2D(atlas, vec2((index + f.x) / count, 1.0 - f.y)).r;
-        gl_FragColor = vec4(mix(mix(paper, shade, 1.0 - light), ink, glyph), 1.0);
-      }`,
-    uniforms: {
-      atlas: { value: atlas },
-      cell: { value: [SKIN.cell.width, SKIN.cell.height] },
-      count: { value: SKIN.glyphs.length },
-      ink: { value: new Color(SKIN.ink) },
-      paper: { value: new Color(SKIN.paper) },
-      shade: { value: new Color(SKIN.shade) },
-      sun: {
-        value: new Vector3(...KICKER_LIGHT.sun.position).normalize(),
-      },
-    },
-    vertexShader: `
-      varying vec3 vWorld; varying vec3 vNormal;
-      void main() {
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorld = world.xyz;
-        vNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }`,
-  });
-
-type KickerScene = Readonly<{
-  draw: (renderer: WebGLRenderer, frame: KickerFrame) => Pixels;
-  drawSkin: (
-    renderer: WebGLRenderer,
-    frame: KickerFrame,
-    scale: number
-  ) => Picture;
-  dispose: () => void;
-}>;
-
-const kickerScene = (): KickerScene => {
-  const geometry = kickerGeometry();
-  const shaded = new MeshStandardMaterial({ flatShading: true, roughness: 1 });
-  const normals = new MeshNormalMaterial({ flatShading: true });
-  const atlas = glyphAtlas();
-  const skin = skinMaterial(atlas);
-
-  const mesh = new Mesh<
-    ExtrudeGeometry,
-    MeshStandardMaterial | MeshNormalMaterial | ShaderMaterial
-  >(geometry, shaded);
-
-  const scene = new Scene();
-  const sun = new DirectionalLight(0xffffff, KICKER_LIGHT.sun.intensity);
-  const camera = new PerspectiveCamera(60, 1, 1, 10000);
-  const target = new WebGLRenderTarget(1, 1);
-  const skinTarget = new WebGLRenderTarget(1, 1);
-
-  sun.position.set(...KICKER_LIGHT.sun.position);
-  scene.add(new AmbientLight(0xffffff, KICKER_LIGHT.ambient), sun, mesh);
-
-  const pass = (
-    renderer: WebGLRenderer,
-    grid: Grid,
-    material: MeshStandardMaterial | MeshNormalMaterial
-  ): Uint8Array => {
-    const data = new Uint8Array(grid.cols * grid.rows * 4);
-
-    mesh.material = material;
-    renderer.setRenderTarget(target);
-    renderer.clear();
-    renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(target, 0, 0, grid.cols, grid.rows, data);
-
-    return data;
-  };
-
-  const aim = (frame: KickerFrame): void => {
-    const { grid, viewport } = frame;
-    const eye = viewport.height * KICKER_CAMERA.height;
-
-    mesh.position.set(frame.lip.x, 0, frame.lip.y);
-    mesh.rotation.y = frame.heading;
-    camera.fov = (2 * Math.atan(viewport.height / 2 / eye) * 180) / Math.PI;
-    camera.aspect = viewport.width / viewport.height;
-    camera.position.set(viewport.width / 2, eye, viewport.height / 2);
-    camera.up.set(0, 0, -1);
-    camera.lookAt(viewport.width / 2, 0, viewport.height / 2);
-    camera.setViewOffset(
-      viewport.width,
-      viewport.height,
-      grid.left,
-      grid.top,
-      grid.cols * CELL.width,
-      grid.rows * CELL.height
-    );
-  };
-
-  const drawSkin = (
-    renderer: WebGLRenderer,
-    frame: KickerFrame,
-    scale: number
-  ): Picture => {
-    const width = Math.round(frame.grid.cols * CELL.width * scale);
-    const height = Math.round(frame.grid.rows * CELL.height * scale);
-    const data = new Uint8Array(width * height * 4);
-    const flipped = new Uint8ClampedArray(width * height * 4);
-    const row = width * 4;
-
-    aim(frame);
-    skinTarget.setSize(width, height);
-    mesh.material = skin;
-    renderer.setRenderTarget(skinTarget);
-    renderer.clear();
-    renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(skinTarget, 0, 0, width, height, data);
-    renderer.setRenderTarget(null);
-
-    for (let y = 0; y < height; y += 1) {
-      flipped.set(
-        data.subarray((height - 1 - y) * row, (height - y) * row),
-        y * row
-      );
-    }
-
-    return { data: flipped, height, width };
-  };
-
-  const draw = (renderer: WebGLRenderer, frame: KickerFrame): Pixels => {
-    const { grid } = frame;
-
-    aim(frame);
-    target.setSize(grid.cols, grid.rows);
-
-    const color = pass(renderer, grid, shaded);
-    const normal = pass(renderer, grid, normals);
-
-    renderer.setRenderTarget(null);
-
-    return { color, cols: grid.cols, normal, rows: grid.rows };
-  };
-
-  return {
-    dispose: () => {
-      geometry.dispose();
-      shaded.dispose();
-      normals.dispose();
-      target.dispose();
-      skinTarget.dispose();
-      skin.dispose();
-      atlas.dispose();
-    },
-    draw,
-    drawSkin,
-  };
-};
 
 const LIGHT = {
   hemisphere: { ground: 0xb8c8e2, intensity: 1.6, sky: 0xffffff },
@@ -473,28 +216,13 @@ const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
     renderer.render(scene, camera);
   };
 
-  const kicker = kickerScene();
-
-  const drawKicker = (frame: KickerFrame): Pixels =>
-    kicker.draw(renderer, frame);
-
-  const drawKickerSkin = (frame: KickerFrame): Picture =>
-    kicker.drawSkin(renderer, frame, renderer.getPixelRatio());
-
   const dispose = (): void => {
-    kicker.dispose();
     disposables.forEach((item) => item.dispose());
     renderer.dispose();
     renderer.forceContextLoss();
   };
 
-  return {
-    canvas: renderer.domElement,
-    dispose,
-    draw,
-    drawKicker,
-    drawKickerSkin,
-  };
+  return { canvas: renderer.domElement, dispose, draw };
 };
 
 export const loadSkier = (url: string, pixelRatio: number): Promise<Skier3D> =>
