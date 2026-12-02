@@ -12,8 +12,6 @@ import {
   PerspectiveCamera,
   Scene,
   ShaderMaterial,
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its flat outline mesh ShapeGeometry
-  ShapeGeometry,
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
   Shape,
   Vector3,
@@ -29,12 +27,7 @@ import {
   type SceneryKind,
   TERRAIN_CAMERA,
 } from "./features.ts";
-import {
-  type Backdrop,
-  type Ridge,
-  ridgeProfile,
-  terrainPose,
-} from "./horizon.ts";
+import { type Backdrop, terrainPose } from "./horizon.ts";
 
 export type TerrainView = Readonly<{
   viewport: Viewport;
@@ -48,8 +41,7 @@ export type Terrain3D = Readonly<{
   place: (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    backdrop: ReadonlyArray<Backdrop>,
-    ridges: ReadonlyArray<Ridge>
+    backdrop: ReadonlyArray<Backdrop>
   ) => void;
   draw: (view: TerrainView) => void;
   dispose: () => void;
@@ -134,18 +126,17 @@ const skinMaterial = (
   atlas: CanvasTexture,
   palette: Palette,
   glyph = 1,
-  snow: Palette = SNOW,
-  flat = -1
+  snow: Palette = SNOW
 ): ShaderMaterial =>
   new ShaderMaterial({
     fragmentShader: `
-      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble; uniform float fixedLight;
+      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble;
       uniform vec3 sun; uniform vec3 ink; uniform vec3 paper; uniform vec3 shade;
       uniform vec3 snowInk; uniform vec3 snowPaper; uniform vec3 snowShade;
       varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
       void main() {
         vec3 n = normalize(vNormal);
-        float light = fixedLight >= 0.0 ? fixedLight : clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
+        float light = clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
         vec3 a = abs(n);
         vec2 p = a.y > a.x && a.y > a.z ? vWorld.xz : (a.x > a.z ? vWorld.zy : vWorld.xy);
         vec2 f = fract(p / cell);
@@ -167,7 +158,6 @@ const skinMaterial = (
       snowInk: { value: new Color(snow.ink) },
       snowPaper: { value: new Color(snow.paper) },
       snowShade: { value: new Color(snow.shade) },
-      fixedLight: { value: flat },
       wobble: { value: CAP.wobble * glyph },
       sun: { value: new Vector3(...SKIN.sun).normalize() },
     },
@@ -182,28 +172,6 @@ const skinMaterial = (
         gl_Position = projectionMatrix * viewMatrix * world;
       }`,
   });
-
-const RIDGE_CAP = 0.5;
-
-const ridgeGeometry = (ridge: Ridge): BufferGeometry => {
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
-  const outline = new Shape();
-
-  ridgeProfile(ridge).forEach(([x, y], index) => {
-    if (index === 0) {
-      outline.moveTo(x, y);
-    } else {
-      outline.lineTo(x, y);
-    }
-  });
-  outline.closePath();
-
-  return withCap(
-    // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its flat outline mesh ShapeGeometry
-    new ShapeGeometry(outline),
-    ridge.height * RIDGE_CAP
-  );
-};
 
 const kickerGeometry = (): BufferGeometry => {
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
@@ -523,28 +491,9 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const place = (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    far: ReadonlyArray<Backdrop>,
-    ridges: ReadonlyArray<Ridge>
+    far: ReadonlyArray<Backdrop>
   ): void => {
     clear();
-
-    ridges.forEach((ridge) => {
-      const key = `ridge:${ridge.glyph}:${ridge.light}:${ridge.faint}`;
-      const found = skins.get(key);
-
-      const skin =
-        found ??
-        skinMaterial(
-          atlas,
-          ridge.faint ? DRAFT : STONE,
-          ridge.glyph,
-          ridge.faint ? DRAFT_SNOW : SNOW,
-          ridge.light
-        );
-
-      skins.set(key, skin);
-      add(ridgeGeometry(ridge), ridge.x, ridge.z, 0, skin, backdrop);
-    });
 
     far.forEach((item) => {
       BUILD[item.kind](item).forEach((part) =>
@@ -553,9 +502,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
           item.x,
           item.y,
           item.heading,
-          item.tone === "draft"
-            ? skinFor(DRAFT, item.glyph, DRAFT_SNOW)
-            : skinFor(item.kind === "tree" ? PINE : STONE, item.glyph, SNOW),
+          skinFor(DRAFT, item.glyph, DRAFT_SNOW),
           backdrop
         )
       );
