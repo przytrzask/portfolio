@@ -1,6 +1,7 @@
 import { inView, scroll } from "motion";
 import { animate } from "motion/mini";
 
+import { type Cell, rasterize } from "./ascii.ts";
 import { DESKTOP_QUERY } from "./boot.ts";
 import {
   type Box,
@@ -21,11 +22,21 @@ import {
 } from "./drop-in.ts";
 import { SKI_RIDER_TAG } from "./element.ts";
 import {
+  airRange,
+  CELL,
+  type Kicker,
+  kickerCenter,
+  kickerGrid,
+  placeKicker,
+  trickAt,
+} from "./features.ts";
+import {
   type Course,
   keyframes,
   pathD,
   riderAt,
   riderRange,
+  riderY,
   samplePath,
   type Side,
   TRACK_OFFSET,
@@ -46,8 +57,16 @@ const HERO_SKIER_SELECTOR = "[data-hero-skier]";
 
 const MODEL_URL = `/${MODEL_FILE}`;
 
+const GAP_ID = "air-gap";
+
+const SHADOW = { length: 64, opacity: 0.45, shift: 150, shrink: 0.45 } as const;
+
 const STYLE = `
 .tracks { position: absolute; left: 0; top: 0; overflow: visible; }
+.kicker { position: fixed; left: 0; top: 0; margin: 0; font: 500 ${CELL.height}px/${CELL.height}px var(--font-mono, ui-monospace, monospace); letter-spacing: 0; white-space: pre; pointer-events: none; visibility: hidden; }
+.kicker .edge { color: #0f1b2d; }
+.kicker .fill { color: #3a5a8c; }
+.shadow { position: fixed; left: 0; top: 0; width: 30px; height: ${SHADOW.length}px; margin: -${SHADOW.length / 2}px 0 0 -15px; font: 500 10px/8px var(--font-mono, ui-monospace, monospace); color: #0f1b2d; white-space: pre; pointer-events: none; visibility: hidden; }
 .track { fill: none; stroke: ${TRACK_COLOR}; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; }
 .stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; visibility: hidden; }
 `;
@@ -96,7 +115,35 @@ type Place = Readonly<{
   top: number;
 }>;
 
-type Stage = Place & Readonly<{ from: Box; to: Start }>;
+type Stage = Place &
+  Readonly<{ from: Box; to: Start; kicker: Kicker | undefined }>;
+
+const SHADOW_TEXT = [
+  " ░▒░ ",
+  "░▓▓▓░",
+  "▒███▒",
+  "▒███▒",
+  "░▓▓▓░",
+  " ▒▒▒ ",
+  " ░▒░ ",
+  " ░ ░ ",
+].join("\n");
+
+const cellRuns = (row: ReadonlyArray<Cell>): ReadonlyArray<Cell> =>
+  row.reduce<Array<Cell>>((runs, cell) => {
+    const last = runs.at(-1);
+
+    if (last !== undefined && last.tone === cell.tone) {
+      runs[runs.length - 1] = {
+        glyph: last.glyph + cell.glyph,
+        tone: cell.tone,
+      };
+    } else {
+      runs.push(cell);
+    }
+
+    return runs;
+  }, []);
 
 const onScreen = (place: Place, scrollY: number): Start => {
   const rider = riderAt(
@@ -119,6 +166,12 @@ class SkiRider extends HTMLElement {
   readonly #tracks = svgElement("svg");
 
   readonly #trackPaths = [svgElement("path"), svgElement("path")];
+
+  readonly #gap = svgElement("rect");
+
+  readonly #kicker = document.createElement("pre");
+
+  readonly #shadow = document.createElement("pre");
 
   #run: Run = NO_RUN;
 
@@ -216,14 +269,33 @@ class SkiRider extends HTMLElement {
     const style = document.createElement("style");
 
     style.textContent = STYLE;
+    const mask = svgElement("mask");
+    const open = svgElement("rect");
+
+    mask.id = GAP_ID;
+    mask.setAttribute("maskUnits", "userSpaceOnUse");
+    open.setAttribute("fill", "white");
+    open.setAttribute("width", "100%");
+    open.setAttribute("height", "100%");
+    this.#gap.setAttribute("fill", "black");
+    this.#gap.setAttribute("width", "100%");
+    this.#gap.setAttribute("height", "0");
+    mask.append(open, this.#gap);
+    this.#tracks.append(mask);
     this.#tracks.classList.add("tracks");
     this.#tracks.setAttribute("aria-hidden", "true");
     this.#trackPaths.forEach((track) => {
       track.classList.add("track");
       track.setAttribute("pathLength", "1");
+      track.setAttribute("mask", `url(#${GAP_ID})`);
       this.#tracks.append(track);
     });
-    root.append(style, this.#tracks);
+    this.#kicker.classList.add("kicker");
+    this.#kicker.setAttribute("aria-hidden", "true");
+    this.#shadow.classList.add("shadow");
+    this.#shadow.setAttribute("aria-hidden", "true");
+    this.#shadow.textContent = SHADOW_TEXT;
+    root.append(style, this.#tracks, this.#kicker, this.#shadow);
   }
 
   #load(root: ShadowRoot): void {
@@ -267,6 +339,8 @@ class SkiRider extends HTMLElement {
       !window.matchMedia(DESKTOP_QUERY).matches
     ) {
       this.#stage = undefined;
+      this.#kicker.style.visibility = "hidden";
+      this.#shadow.style.visibility = "hidden";
       this.#internals.states.delete(RUNNING_STATE);
 
       return;
@@ -343,13 +417,78 @@ class SkiRider extends HTMLElement {
       viewport,
     };
 
+    const kicker = placeKicker(course, range);
+    const gap = kicker === undefined ? undefined : airRange(kicker);
+
+    this.#gap.setAttribute("y", String(gap?.start ?? 0));
+    this.#gap.setAttribute(
+      "height",
+      String(gap === undefined ? 0 : gap.end - gap.start)
+    );
+
     this.#stage = {
       ...place,
       from: measureHero(page, viewport),
+      kicker,
       to: onScreen(place, drop),
     };
     this.#draw();
     this.#internals.states.add(RUNNING_STATE);
+  }
+
+  #drawShadow(rider: Start, yaw: number, lift: number, airborne: number): void {
+    placeShadow(this.#shadow, rider, yaw, lift, airborne);
+  }
+
+  #drawKicker(stage: Stage, skier: Skier3D, scrollY: number): void {
+    const { kicker, viewport } = stage;
+
+    const toScreen = (point: Point): Point => ({
+      x: stage.left + point.x,
+      y: point.y + stage.top - scrollY,
+    });
+
+    const grid =
+      kicker === undefined
+        ? undefined
+        : kickerGrid(toScreen(kickerCenter(kicker)), viewport);
+
+    if (kicker === undefined || grid === undefined) {
+      this.#kicker.style.visibility = "hidden";
+
+      return;
+    }
+
+    const cells = rasterize(
+      skier.drawKicker({
+        grid,
+        heading: kicker.heading,
+        lip: toScreen({ x: kicker.x, y: kicker.lip }),
+        viewport,
+      })
+    );
+
+    const rows = cells.map((row) => {
+      const line = document.createElement("span");
+
+      line.append(
+        ...cellRuns(row).map((run) => {
+          const span = document.createElement("span");
+
+          span.className = run.tone;
+          span.textContent = run.glyph;
+
+          return span;
+        }),
+        "\n"
+      );
+
+      return line;
+    });
+
+    this.#kicker.replaceChildren(...rows);
+    this.#kicker.style.transform = `translate(${grid.left}px, ${grid.top}px)`;
+    this.#kicker.style.visibility = "visible";
   }
 
   #draw(): void {
@@ -363,15 +502,33 @@ class SkiRider extends HTMLElement {
     const { scrollY } = window;
 
     skier.canvas.style.visibility = "visible";
+    this.#drawKicker(stage, skier, scrollY);
 
     if (!inDropIn(scrollY, stage.viewport)) {
-      skier.draw({
-        ...runFrame(onScreen(stage, scrollY)),
-        viewport: stage.viewport,
-      });
+      const rider = onScreen(stage, scrollY);
+
+      const trick =
+        stage.kicker === undefined
+          ? undefined
+          : trickAt(
+              stage.kicker,
+              riderY(scrollY, stage.viewport.height, stage.top)
+            );
+
+      const frame = runFrame(rider, trick);
+
+      skier.draw({ ...frame, viewport: stage.viewport });
+      this.#drawShadow(
+        rider,
+        frame.yaw,
+        trick?.lift ?? 0,
+        trick?.airborne ?? 0
+      );
 
       return;
     }
+
+    this.#shadow.style.visibility = "hidden";
 
     const frame = dropIn(scrollY, stage.viewport, stage.from, stage.to);
 
@@ -391,6 +548,26 @@ class SkiRider extends HTMLElement {
     }
   }
 }
+
+const placeShadow = (
+  shadow: HTMLElement,
+  rider: Start,
+  yaw: number,
+  lift: number,
+  airborne: number
+): void => {
+  if (airborne <= 0) {
+    shadow.style.visibility = "hidden";
+
+    return;
+  }
+
+  const shift = SHADOW.shift * lift;
+
+  shadow.style.visibility = "visible";
+  shadow.style.opacity = String(SHADOW.opacity * Math.min(1, airborne * 3));
+  shadow.style.transform = `translate(${(rider.x + shift).toFixed(1)}px, ${(rider.y + shift * 0.6).toFixed(1)}px) rotate(${(-yaw).toFixed(4)}rad) scale(${(1 - SHADOW.shrink * lift).toFixed(3)})`;
+};
 
 const popProofValues = (): void => {
   const seen = new WeakSet<Element>();

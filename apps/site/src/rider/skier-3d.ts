@@ -1,27 +1,154 @@
 import {
+  AmbientLight,
   DirectionalLight,
+  ExtrudeGeometry,
   Group,
   HemisphereLight,
   Mesh,
+  MeshNormalMaterial,
   MeshStandardMaterial,
   type Object3D,
   PerspectiveCamera,
   Scene,
+  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
+  Shape,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from "three";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-import type { DropIn, Viewport } from "./drop-in.ts";
+import type { Pixels } from "./ascii.ts";
+import type { DropIn, Point, Viewport } from "./drop-in.ts";
+import { CELL, type Grid, KICKER, KICKER_CAMERA } from "./features.ts";
 import { HERO_CAMERA, type Part, RIG, TOP_CAMERA } from "./skier-view.ts";
 
 export type SkierFrame = DropIn & Readonly<{ viewport: Viewport }>;
 
+export type KickerFrame = Readonly<{
+  grid: Grid;
+  lip: Point;
+  heading: number;
+  viewport: Viewport;
+}>;
+
 export type Skier3D = Readonly<{
   canvas: HTMLCanvasElement;
   draw: (frame: SkierFrame) => void;
+  drawKicker: (frame: KickerFrame) => Pixels;
   dispose: () => void;
 }>;
+
+const KICKER_LIGHT = {
+  ambient: 0.35,
+  sun: { intensity: 2.4, position: [-0.5, 1, -0.9] },
+} as const;
+
+const kickerGeometry = (): ExtrudeGeometry => {
+  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
+  const profile = new Shape();
+
+  profile.moveTo(0, 0);
+  profile.quadraticCurveTo(
+    KICKER.ramp * 0.7,
+    KICKER.height * 0.05,
+    KICKER.ramp,
+    KICKER.height
+  );
+  profile.lineTo(KICKER.ramp + KICKER.table, KICKER.height);
+  profile.lineTo(KICKER.ramp + KICKER.table, 0);
+  profile.lineTo(0, 0);
+
+  const geometry = new ExtrudeGeometry(profile, {
+    bevelEnabled: false,
+    curveSegments: 10,
+    depth: KICKER.width,
+  });
+
+  geometry.translate(-(KICKER.ramp + KICKER.table), 0, -KICKER.width / 2);
+  geometry.rotateY(-Math.PI / 2);
+
+  return geometry;
+};
+
+type KickerScene = Readonly<{
+  draw: (renderer: WebGLRenderer, frame: KickerFrame) => Pixels;
+  dispose: () => void;
+}>;
+
+const kickerScene = (): KickerScene => {
+  const geometry = kickerGeometry();
+  const shaded = new MeshStandardMaterial({ flatShading: true, roughness: 1 });
+  const normals = new MeshNormalMaterial({ flatShading: true });
+
+  const mesh = new Mesh<
+    ExtrudeGeometry,
+    MeshStandardMaterial | MeshNormalMaterial
+  >(geometry, shaded);
+
+  const scene = new Scene();
+  const sun = new DirectionalLight(0xffffff, KICKER_LIGHT.sun.intensity);
+  const camera = new PerspectiveCamera(60, 1, 1, 10000);
+  const target = new WebGLRenderTarget(1, 1);
+
+  sun.position.set(...KICKER_LIGHT.sun.position);
+  scene.add(new AmbientLight(0xffffff, KICKER_LIGHT.ambient), sun, mesh);
+
+  const pass = (
+    renderer: WebGLRenderer,
+    grid: Grid,
+    material: MeshStandardMaterial | MeshNormalMaterial
+  ): Uint8Array => {
+    const data = new Uint8Array(grid.cols * grid.rows * 4);
+
+    mesh.material = material;
+    renderer.setRenderTarget(target);
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, grid.cols, grid.rows, data);
+
+    return data;
+  };
+
+  const draw = (renderer: WebGLRenderer, frame: KickerFrame): Pixels => {
+    const { grid, viewport } = frame;
+    const eye = viewport.height * KICKER_CAMERA.height;
+
+    mesh.position.set(frame.lip.x, 0, frame.lip.y);
+    mesh.rotation.y = frame.heading;
+    camera.fov = (2 * Math.atan(viewport.height / 2 / eye) * 180) / Math.PI;
+    camera.aspect = viewport.width / viewport.height;
+    camera.position.set(viewport.width / 2, eye, viewport.height / 2);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(viewport.width / 2, 0, viewport.height / 2);
+    camera.setViewOffset(
+      viewport.width,
+      viewport.height,
+      grid.left,
+      grid.top,
+      grid.cols * CELL.width,
+      grid.rows * CELL.height
+    );
+    target.setSize(grid.cols, grid.rows);
+
+    const color = pass(renderer, grid, shaded);
+    const normal = pass(renderer, grid, normals);
+
+    renderer.setRenderTarget(null);
+
+    return { color, cols: grid.cols, normal, rows: grid.rows };
+  };
+
+  return {
+    dispose: () => {
+      geometry.dispose();
+      shaded.dispose();
+      normals.dispose();
+      target.dispose();
+    },
+    draw,
+  };
+};
 
 const LIGHT = {
   hemisphere: { ground: 0xb8c8e2, intensity: 1.6, sky: 0xffffff },
@@ -216,13 +343,19 @@ const build = (gltf: GLTF, pixelRatio: number): Skier3D => {
     renderer.render(scene, camera);
   };
 
+  const kicker = kickerScene();
+
+  const drawKicker = (frame: KickerFrame): Pixels =>
+    kicker.draw(renderer, frame);
+
   const dispose = (): void => {
+    kicker.dispose();
     disposables.forEach((item) => item.dispose());
     renderer.dispose();
     renderer.forceContextLoss();
   };
 
-  return { canvas: renderer.domElement, dispose, draw };
+  return { canvas: renderer.domElement, dispose, draw, drawKicker };
 };
 
 export const loadSkier = (url: string, pixelRatio: number): Promise<Skier3D> =>
