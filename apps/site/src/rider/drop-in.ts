@@ -1,15 +1,40 @@
-import { NO_TRICK, type Trick } from "./features.ts";
-import { HERO_BOX, HERO_CAMERA, HERO_POSE } from "./skier-view.ts";
+import { type GrabKind, NO_TRICK, type Trick } from "./features.ts";
+import { TURN } from "./path.ts";
+import {
+  type Arm,
+  HERO_BOX,
+  HERO_CAMERA,
+  HERO_POSE,
+  type Pose,
+  RIG,
+} from "./skier-view.ts";
+
+export type { Pose } from "./skier-view.ts";
 
 export const DROP_SCREENS = 0.45;
 
 export const RIDER_SIZE = 130;
 
-export const RUN_POSE = { arms: 0.9, crouch: 0.85, lean: 0.35 } as const;
+export const RUN_POSE = {
+  crouch: 0.85,
+  lean: 0.35,
+  spread: 0.3,
+  swing: -0.4,
+  trail: 1.15,
+} as const;
 
-export const CARVE_CROUCH = { depth: 0.25, turn: 0.5 } as const;
+export const CARVE_CROUCH = { depth: 0.25 } as const;
 
-export const ROLL = { max: 0.35, perHeading: 0.5 } as const;
+export const CARVE_ARMS = { drive: 0.25, drop: 0.2 } as const;
+
+export const POLE_PLANT = { reach: 0.45, tip: 0.15, tuck: 0.1 } as const;
+
+export const ROLL = { max: 0.4, perTurn: 0.35 / TURN.full } as const;
+
+export const TWIST = { max: 0.55, perHeading: 0.45 } as const;
+
+const TORSO_PER_CROUCH =
+  RIG.perCrouch.shin + RIG.perCrouch.thigh + RIG.perCrouch.hip;
 
 export type Viewport = Readonly<{ width: number; height: number }>;
 
@@ -17,9 +42,8 @@ export type Box = Readonly<{ x: number; y: number; size: number }>;
 
 export type Point = Readonly<{ x: number; y: number }>;
 
-export type Start = Point & Readonly<{ heading: number }>;
-
-export type Pose = Readonly<{ crouch: number; lean: number; arms: number }>;
+export type Start = Point &
+  Readonly<{ heading: number; turn: number; plant: number }>;
 
 export type DropIn = Readonly<{
   t: number;
@@ -29,6 +53,8 @@ export type DropIn = Readonly<{
   yaw: number;
   twist: number;
   roll: number;
+  flip: number;
+  tilt: number;
 }>;
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -64,32 +90,160 @@ export const heroBox = (viewport: Viewport): Box => ({
   y: viewport.height * HERO_BOX.y,
 });
 
-export const runPose = (heading: number): Pose => ({
-  arms: RUN_POSE.arms,
-  crouch:
-    RUN_POSE.crouch -
-    CARVE_CROUCH.depth *
-      (1 - Math.min(1, Math.abs(heading) / CARVE_CROUCH.turn)),
-  lean: RUN_POSE.lean,
+const clampTo = (limit: number, value: number): number =>
+  Math.min(limit, Math.max(-limit, value));
+
+export const poleFor = (
+  tilt: number,
+  crouch: number,
+  lean: number,
+  swing: number
+): number => tilt - (TORSO_PER_CROUCH * crouch + lean) - swing;
+
+export const carveLoad = (turn: number): number =>
+  Math.min(1, Math.abs(turn) / TURN.full);
+
+const carveArm = (
+  rider: Start,
+  crouch: number,
+  lean: number,
+  side: 0 | 1
+): Arm => {
+  const load = carveLoad(rider.turn);
+  const inside = (rider.turn > 0 ? 1 : 0) === side;
+
+  const swing =
+    RUN_POSE.swing +
+    (inside ? -CARVE_ARMS.drive * load : CARVE_ARMS.drop * load);
+
+  const trail = poleFor(RUN_POSE.trail, crouch, lean, swing);
+  const pole = inside ? trail : trail - CARVE_ARMS.drop * load;
+  const reach = (rider.plant > 0 ? 1 : 0) === side ? Math.abs(rider.plant) : 0;
+  const planted = swing - POLE_PLANT.reach * reach;
+  const down = poleFor(POLE_PLANT.tip, crouch, lean, planted);
+
+  return {
+    pole: lerp(pole, down, reach),
+    spread: RUN_POSE.spread - POLE_PLANT.tuck * reach,
+    swing: planted,
+  };
+};
+
+export const runPose = (rider: Start): Pose => {
+  const crouch =
+    RUN_POSE.crouch - CARVE_CROUCH.depth * (1 - carveLoad(rider.turn));
+
+  const { lean } = RUN_POSE;
+
+  return {
+    arms: [carveArm(rider, crouch, lean, 0), carveArm(rider, crouch, lean, 1)],
+    crouch,
+    fold: 0,
+    lean,
+    legs: HERO_POSE.legs,
+    skis: HERO_POSE.skis,
+  };
+};
+
+export const rollAt = (turn: number): number =>
+  clampTo(ROLL.max, -turn * ROLL.perTurn);
+
+export const twistAt = (heading: number): number =>
+  clampTo(TWIST.max, -heading * TWIST.perHeading);
+
+const lerpArm = (from: Arm, to: Arm, t: number): Arm => ({
+  pole: lerp(from.pole, to.pole, t),
+  spread: lerp(from.spread, to.spread, t),
+  swing: lerp(from.swing, to.swing, t),
 });
 
-export const rollAt = (heading: number): number =>
-  Math.min(ROLL.max, Math.max(-ROLL.max, -heading * ROLL.perHeading));
+const lerpPose = (from: Pose, to: Pose, t: number): Pose => ({
+  arms: [
+    lerpArm(from.arms[0], to.arms[0], t),
+    lerpArm(from.arms[1], to.arms[1], t),
+  ],
+  crouch: lerp(from.crouch, to.crouch, t),
+  fold: lerp(from.fold, to.fold, t),
+  lean: lerp(from.lean, to.lean, t),
+  legs: {
+    shin: lerp(from.legs.shin, to.legs.shin, t),
+    thigh: lerp(from.legs.thigh, to.legs.thigh, t),
+    torso: lerp(from.legs.torso, to.legs.torso, t),
+  },
+  skis: {
+    lift: lerp(from.skis.lift, to.skis.lift, t),
+    pitch: lerp(from.skis.pitch, to.skis.pitch, t),
+    roll: lerp(from.skis.roll, to.skis.roll, t),
+    yaw: lerp(from.skis.yaw, to.skis.yaw, t),
+  },
+});
+
+export type GrabPose = Readonly<{ pose: Pose; twist: number; tilt: number }>;
+
+export const GRABS: Readonly<Record<GrabKind, GrabPose>> = {
+  mute: {
+    pose: {
+      arms: [
+        { pole: 1.4, spread: 0.02, swing: -0.58 },
+        { pole: 0.7, spread: 1.35, swing: 0.5 },
+      ],
+      crouch: 1.2,
+      fold: 1,
+      lean: 0,
+      legs: { shin: 1.1, thigh: -2.7, torso: 0.67 },
+      skis: { lift: 0.18, pitch: 0.25, roll: -0.4, yaw: -0.8 },
+    },
+    tilt: 0.4,
+    twist: 0.6,
+  },
+  safety: {
+    pose: {
+      arms: [
+        { pole: 1, spread: 1.2, swing: -0.6 },
+        { pole: 1.2, spread: -0.23, swing: -0.2 },
+      ],
+      crouch: 1.2,
+      fold: 1,
+      lean: 0,
+      legs: { shin: 0.9, thigh: -2.7, torso: 0.28 },
+      skis: { lift: 0.24, pitch: 0.1, roll: -0.3, yaw: 0 },
+    },
+    tilt: 0.3,
+    twist: -0.15,
+  },
+};
+
+const TUCK_ARM: Arm = {
+  pole: poleFor(0.8, 1.2, 0.3, -1),
+  spread: -0.1,
+  swing: -1,
+};
+
+export const TUCK_POSE: Pose = {
+  arms: [TUCK_ARM, TUCK_ARM],
+  crouch: 1.2,
+  fold: 0,
+  lean: 0.3,
+  legs: HERO_POSE.legs,
+  skis: HERO_POSE.skis,
+};
 
 export const runFrame = (rider: Start, trick: Trick = NO_TRICK): DropIn => {
-  const pose = runPose(rider.heading);
+  const ground = 1 - trick.airborne;
+  const run = runPose(rider);
+  const loaded = { ...run, crouch: run.crouch + trick.crouch };
+  const grab = GRABS[trick.kind];
+  const tucked = lerpPose(loaded, TUCK_POSE, trick.tuck);
 
   return {
     box: { size: RIDER_SIZE * (1 + trick.lift), x: rider.x, y: rider.y },
     camera: 1,
-    pose: {
-      arms: pose.arms + trick.arms,
-      crouch: pose.crouch + trick.crouch,
-      lean: pose.lean,
-    },
-    roll: rollAt(rider.heading) * (1 - trick.airborne),
+    flip: trick.flip,
+    pose: lerpPose(tucked, grab.pose, trick.grab),
+    roll: rollAt(rider.turn) * ground,
     t: 1,
-    twist: 0,
+    tilt: grab.tilt * trick.grab,
+    twist: lerp(twistAt(rider.heading) * ground, grab.twist, trick.grab),
     yaw: rider.heading + trick.spin,
   };
 };
@@ -102,7 +256,7 @@ export const dropIn = (
 ): DropIn => {
   const t = dropProgress(scrollY, viewport);
   const start = Math.max(from.size, RIDER_SIZE);
-  const end = runPose(to.heading);
+  const end = runFrame(to);
 
   return {
     box: {
@@ -111,14 +265,12 @@ export const dropIn = (
       y: lerp(from.y, to.y, t),
     },
     camera: t,
-    pose: {
-      arms: lerp(HERO_POSE.arms, end.arms, t),
-      crouch: lerp(HERO_POSE.crouch, end.crouch, t),
-      lean: lerp(HERO_POSE.lean, end.lean, t),
-    },
-    roll: rollAt(to.heading) * t,
+    flip: 0,
+    pose: lerpPose(HERO_POSE, end.pose, t),
+    roll: end.roll * t,
     t,
-    twist: 0,
+    tilt: 0,
+    twist: end.twist * t,
     yaw: lerp(HERO_CAMERA.yaw, to.heading, t),
   };
 };

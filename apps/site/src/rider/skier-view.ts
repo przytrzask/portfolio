@@ -40,7 +40,40 @@ export const TOP_CAMERA = {
   up: [0, 0, -1],
 } as const;
 
-export const HERO_POSE = { arms: -0.45, crouch: 0.12, lean: 0.03 } as const;
+export type Arm = Readonly<{ swing: number; spread: number; pole: number }>;
+
+export type Legs = Readonly<{ shin: number; thigh: number; torso: number }>;
+
+export type Skis = Readonly<{
+  lift: number;
+  pitch: number;
+  yaw: number;
+  roll: number;
+}>;
+
+export type Pose = Readonly<{
+  crouch: number;
+  lean: number;
+  arms: readonly [Arm, Arm];
+  fold: number;
+  legs: Legs;
+  skis: Skis;
+}>;
+
+export const STRAIGHT_LEGS: Legs = { shin: 0, thigh: 0, torso: 0 };
+
+export const FLAT_SKIS: Skis = { lift: 0, pitch: 0, roll: 0, yaw: 0 };
+
+const HERO_ARM: Arm = { pole: RIG.pole.rotation[0], spread: 0, swing: -0.45 };
+
+export const HERO_POSE: Pose = {
+  arms: [HERO_ARM, HERO_ARM],
+  crouch: 0.12,
+  fold: 0,
+  lean: 0.03,
+  legs: STRAIGHT_LEGS,
+  skis: FLAT_SKIS,
+};
 
 export const HERO_BOX = { height: 0.92, width: 0.46, x: 0.74, y: 0.5 } as const;
 

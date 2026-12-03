@@ -12,11 +12,14 @@ import {
   lineDistance,
   placeScenery,
   type Rect,
+  rampFoot,
   SCENERY,
   NO_TRICK,
-  placeKicker,
+  placeKickers,
   type Trick,
   trickAt,
+  trickOn,
+  TRICKS,
   trickEnd,
   trickStart,
   TURN,
@@ -66,10 +69,11 @@ const kicker: fc.Arbitrary<Kicker> = fc.record({
   air: fc.integer({ max: KICKER.maxAir, min: KICKER.minAir }),
   heading: fc.double({ max: 0.6, min: -0.6, noNaN: true }),
   lip: fc.integer({ max: 4000, min: 0 }),
+  trick: fc.constantFrom(...TRICKS),
   x: fc.integer({ max: 2000, min: 0 }),
 });
 
-const fields = ["lift", "airborne", "crouch", "arms"] as const;
+const fields = ["lift", "airborne", "crouch", "grab", "tuck"] as const;
 
 const turnDistance = (a: number, b: number): number => {
   const d = Math.abs(a - b) % TURN;
@@ -79,51 +83,92 @@ const turnDistance = (a: number, b: number): number => {
 
 const close = (a: Trick, b: Trick, tolerance: number): boolean =>
   fields.every((field) => Math.abs(a[field] - b[field]) <= tolerance) &&
-  turnDistance(a.spin, b.spin) <= tolerance;
+  turnDistance(a.spin, b.spin) <= tolerance &&
+  turnDistance(a.flip, b.flip) <= tolerance;
 
-describe("placeKicker", () => {
-  test("puts the ramp and the air on one zone's carve, clear of every crossing", () => {
+describe("placeKickers", () => {
+  test("puts each ramp and its air inside one crossing, so the rider flies across the gap", () => {
     fc.assert(
       fc.property(placed, ({ course: subject, range }) => {
-        const found = placeKicker(subject, range);
+        for (const found of placeKickers(subject, range)) {
+          const from = found.lip - rampFoot(found);
+          const to = found.lip + found.air;
 
-        if (found === undefined) {
-          return;
-        }
-
-        const from = found.lip - KICKER.ramp - KICKER.table;
-        const to = found.lip + found.air;
-
-        expect(
-          subject.zones.some((zone) => from >= zone.top && to <= zone.bottom)
-        ).toBe(true);
-
-        for (const crossing of crossings(subject)) {
           expect(
-            to <= crossing.start + 1e-6 || from >= crossing.end - 1e-6
+            crossings(subject).some(
+              (crossing) => from >= crossing.start && to <= crossing.end
+            )
           ).toBe(true);
+          expect(trickStart(found)).toBeGreaterThanOrEqual(
+            range.start + KICKER.lead
+          );
+          expect(trickEnd(found)).toBeLessThanOrEqual(range.end);
+          expect(found.air).toBeGreaterThanOrEqual(KICKER.minAir);
+          expect(found.air).toBeLessThanOrEqual(KICKER.maxAir);
         }
-
-        expect(trickStart(found)).toBeGreaterThanOrEqual(
-          range.start + KICKER.lead
-        );
-        expect(trickEnd(found)).toBeLessThanOrEqual(range.end);
-        expect(found.air).toBeGreaterThanOrEqual(KICKER.minAir);
-        expect(found.air).toBeLessThanOrEqual(KICKER.maxAir);
       })
     );
   });
 
-  test("finds a kicker on a page of tall zones", () => {
-    const zones: ReadonlyArray<Zone> = [0, 1, 2, 3].map((index) => ({
-      bottom: index * 600 + 540,
-      side: index % 2 === 0 ? "left" : "right",
-      top: index * 600,
-    }));
+  test("centres the ramp and the air on the crossing", () => {
+    fc.assert(
+      fc.property(placed, ({ course: subject, range }) => {
+        for (const found of placeKickers(subject, range)) {
+          const crossing = crossings(subject).find(
+            (candidate) =>
+              found.lip > candidate.start && found.lip < candidate.end
+          );
 
-    expect(
-      placeKicker({ width: 1440, zones }, { end: 2400, start: 700 })
-    ).toBeDefined();
+          const before = found.lip - rampFoot(found) - (crossing?.start ?? 0);
+          const after = (crossing?.end ?? 0) - (found.lip + found.air);
+
+          expect(crossing).toBeDefined();
+          expect(Math.abs(before - after)).toBeLessThanOrEqual(
+            ((crossing?.end ?? 0) - (crossing?.start ?? 0)) * 0.05
+          );
+        }
+      })
+    );
+  });
+
+  test("cycles through the tricks in run order, never overlapping", () => {
+    fc.assert(
+      fc.property(placed, ({ course: subject, range }) => {
+        const found = placeKickers(subject, range);
+
+        expect(found.map((item) => item.trick)).toEqual(
+          found.map((_, index) => TRICKS[index % TRICKS.length])
+        );
+        found.slice(1).forEach((item, index) => {
+          const before = found[index];
+
+          expect(before).toBeDefined();
+          expect(trickStart(item)).toBeGreaterThanOrEqual(
+            before === undefined ? 0 : trickEnd(before)
+          );
+        });
+      })
+    );
+  });
+
+  test("puts a kicker on every crossing of a long page, airing every trick", () => {
+    const zones: ReadonlyArray<Zone> = [0, 1, 2, 3, 4, 5, 6, 7].map(
+      (index) => ({
+        bottom: index * 600 + 540,
+        side: index % 2 === 0 ? "left" : "right",
+        top: index * 600,
+      })
+    );
+
+    const subject = { width: 1440, zones };
+    const found = placeKickers(subject, { end: 4800, start: 700 });
+
+    expect(found.length).toBeGreaterThan(TRICKS.length);
+    expect(new Set(found.map((item) => item.trick))).toEqual(new Set(TRICKS));
+
+    for (const item of found) {
+      expect(Math.abs(item.heading)).toBeGreaterThan(0.8);
+    }
   });
 });
 
@@ -165,7 +210,7 @@ describe("trickAt", () => {
     );
   });
 
-  test("is airborne only over the air, and lands after one whole turn", () => {
+  test("is airborne only over the air, and lands after whole spins and flips", () => {
     fc.assert(
       fc.property(
         kicker,
@@ -185,17 +230,29 @@ describe("trickAt", () => {
 
           if (y <= air.start) {
             expect(trick.spin).toBe(0);
+            expect(trick.flip).toBe(0);
           }
 
           if (y >= air.end && y < trickEnd(subject)) {
-            expect(trick.spin).toBeCloseTo(TURN, 9);
+            expect(trick.spin).toBeCloseTo(TURN * subject.trick.spins, 9);
+            expect(trick.flip).toBeCloseTo(TURN * subject.trick.flips, 9);
           }
+
+          expect(trick.grab).toBeGreaterThanOrEqual(0);
+          expect(trick.grab).toBeLessThanOrEqual(1);
+
+          if (trick.grab > 0) {
+            expect(flying).toBe(true);
+            expect(trick.kind).toBe(subject.trick.grab);
+          }
+
+          expect(trick.tuck > 0).toBe(subject.trick.flips > 0 && flying);
         }
       )
     );
   });
 
-  test("spins one way only", () => {
+  test("spins and flips one way only", () => {
     fc.assert(
       fc.property(
         kicker,
@@ -206,6 +263,32 @@ describe("trickAt", () => {
 
           expect(trickAt(subject, y + 0.5).spin).toBeGreaterThanOrEqual(
             trickAt(subject, y).spin
+          );
+          expect(trickAt(subject, y + 0.5).flip).toBeGreaterThanOrEqual(
+            trickAt(subject, y).flip
+          );
+        }
+      )
+    );
+  });
+});
+
+describe("trickOn", () => {
+  test("is the trick of the kicker the rider is on, and no trick between kickers", () => {
+    fc.assert(
+      fc.property(
+        placed,
+        fc.double({ max: 1, min: 0, noNaN: true }),
+        ({ course: subject, range }, at) => {
+          const found = placeKickers(subject, range);
+          const y = range.start + (range.end - range.start) * at;
+
+          const on = found.find(
+            (item) => y > trickStart(item) && y < trickEnd(item)
+          );
+
+          expect(trickOn(found, y)).toEqual(
+            on === undefined ? NO_TRICK : trickAt(on, y)
           );
         }
       )
@@ -219,6 +302,8 @@ describe("runFrame with a trick", () => {
       fc.property(
         fc.record({
           heading: fc.double({ max: 1.4, min: -1.4, noNaN: true }),
+          plant: fc.double({ max: 1, min: -1, noNaN: true }),
+          turn: fc.double({ max: 0.03, min: -0.03, noNaN: true }),
           x: fc.integer({ max: 2000, min: 0 }),
           y: fc.integer({ max: 2000, min: 0 }),
         }),
@@ -230,14 +315,42 @@ describe("runFrame with a trick", () => {
   });
 
   test("adds the spin to the yaw and grows the rider in the air", () => {
-    const rider = { heading: 0.2, x: 300, y: 300 };
-    const subject: Kicker = { air: 200, heading: 0, lip: 1000, x: 300 };
+    const rider = { heading: 0.2, plant: 0, turn: 0.002, x: 300, y: 300 };
+
+    const subject: Kicker = {
+      air: 200,
+      heading: 0,
+      lip: 1000,
+      trick: { flips: 0, grab: "safety", spins: 1 },
+      x: 300,
+    };
+
     const trick = trickAt(subject, 1100);
     const frame = runFrame(rider, trick);
 
     expect(frame.yaw).toBeCloseTo(rider.heading + trick.spin, 9);
     expect(frame.box.size).toBeGreaterThan(runFrame(rider).box.size);
     expect(Math.abs(frame.roll)).toBeLessThan(Math.abs(runFrame(rider).roll));
+  });
+
+  test("flips the body and folds into the grab at the top of a backflip", () => {
+    const rider = { heading: 0, plant: 0, turn: 0, x: 300, y: 300 };
+
+    const subject: Kicker = {
+      air: 200,
+      heading: 0,
+      lip: 1000,
+      trick: { flips: 1, grab: "mute", spins: 0 },
+      x: 300,
+    };
+
+    const frame = runFrame(rider, trickAt(subject, 1100));
+
+    expect(frame.flip).toBeGreaterThan(0);
+    expect(frame.flip).toBeLessThan(TURN);
+    expect(frame.yaw).toBe(rider.heading);
+    expect(frame.pose.fold).toBeCloseTo(1, 9);
+    expect(frame.tilt).toBeGreaterThan(0);
   });
 });
 
@@ -260,23 +373,23 @@ const panels = (subject: Course): ReadonlyArray<Rect> =>
 
 describe("placeScenery", () => {
   const scene = placed.map(({ course: subject, range }) => {
-    const found = placeKicker(subject, range);
+    const found = placeKickers(subject, range);
     const blocked = panels(subject);
 
     return {
       blocked,
       course: subject,
-      kicker: found,
+      kickers: found,
       range,
       scenery: placeScenery(subject, blocked, range, found),
     };
   });
 
-  test("keeps every rock and mountain off the line, the panels and the kicker", () => {
+  test("keeps every rock and mountain off the line, the panels and the kickers", () => {
     fc.assert(
       fc.property(
         scene,
-        ({ blocked, course: subject, kicker: found, range, scenery }) => {
+        ({ blocked, course: subject, kickers: found, range, scenery }) => {
           for (const item of scenery) {
             const reach = item.size + SCENERY.clearance;
 
@@ -301,9 +414,7 @@ describe("placeScenery", () => {
               ).toBe(true);
             }
 
-            if (found !== undefined) {
-              const center = kickerCenter(found);
-
+            for (const center of found.map(kickerCenter)) {
               expect(
                 Math.hypot(item.x - center.x, item.y - center.y)
               ).toBeGreaterThanOrEqual(item.size + SCENERY.kicker);
@@ -334,7 +445,7 @@ describe("placeScenery", () => {
     fc.assert(
       fc.property(
         scene,
-        ({ blocked, course: subject, kicker: found, range, scenery }) => {
+        ({ blocked, course: subject, kickers: found, range, scenery }) => {
           expect(placeScenery(subject, blocked, range, found)).toEqual(scenery);
         }
       ),
@@ -356,7 +467,7 @@ describe("placeScenery", () => {
       subject,
       panels(subject),
       range,
-      placeKicker(subject, range)
+      placeKickers(subject, range)
     );
 
     expect(scenery.some((item) => item.kind === "rock")).toBe(true);

@@ -17,11 +17,14 @@ import {
   NO_GAZE,
   RIDER_SIZE,
   ROLL,
+  poleFor,
   rollAt,
   RUN_POSE,
   runFrame,
   runPose,
   type Start,
+  TWIST,
+  twistAt,
   type Viewport,
   withGaze,
 } from "../src/rider/drop-in.ts";
@@ -41,10 +44,20 @@ const stage = viewport.chain((subject) =>
       x: unsigned({ max: subject.width, min: 0 }),
       y: unsigned({ max: subject.height, min: 0 }),
       heading: unsigned({ max: 1.4, min: -1.4 }),
+      plant: unsigned({ max: 1, min: -1 }),
+      turn: unsigned({ max: 0.03, min: -0.03 }),
     }),
     viewport: fc.constant(subject),
   })
 );
+
+const carving = (turn: number): Start => ({
+  heading: 0,
+  plant: 0,
+  turn,
+  x: 0,
+  y: 0,
+});
 
 const scrolls = fc
   .array(fc.double({ max: 3000, min: -100, noNaN: true }), {
@@ -104,8 +117,9 @@ describe("dropIn", () => {
 
           expect(frame.t).toBe(1);
           expect(frame.box).toEqual(expected);
-          expect(frame.pose).toEqual(runPose(subject.to.heading));
-          expect(frame.roll).toBe(rollAt(subject.to.heading));
+          expect(frame.pose).toEqual(runPose(subject.to));
+          expect(frame.roll).toBe(rollAt(subject.to.turn));
+          expect(frame.twist).toBe(twistAt(subject.to.heading));
           expect(frame.camera).toBe(1);
           expect(frame.yaw).toBe(subject.to.heading);
         }
@@ -130,24 +144,87 @@ describe("dropIn", () => {
   test("the run pose crouches deeper the harder the skier turns, and leans into the turn", () => {
     fc.assert(
       fc.property(
-        fc.double({ max: 1.5, min: -1.5, noNaN: true }),
-        fc.double({ max: 1.5, min: -1.5, noNaN: true }),
+        fc.double({ max: 0.03, min: -0.03, noNaN: true }),
+        fc.double({ max: 0.03, min: -0.03, noNaN: true }),
         (a, b) => {
           const [soft, hard] = Math.abs(a) <= Math.abs(b) ? [a, b] : [b, a];
-          const pose = runPose(hard);
+          const pose = runPose(carving(hard));
 
           expect(pose.crouch).toBeGreaterThanOrEqual(
             RUN_POSE.crouch - CARVE_CROUCH.depth
           );
           expect(pose.crouch).toBeLessThanOrEqual(RUN_POSE.crouch);
-          expect(pose.crouch).toBeGreaterThanOrEqual(runPose(soft).crouch);
-          expect(pose.arms).toBe(RUN_POSE.arms);
+          expect(pose.crouch).toBeGreaterThanOrEqual(
+            runPose(carving(soft)).crouch
+          );
           expect(pose.lean).toBe(RUN_POSE.lean);
           expect(Math.abs(rollAt(hard))).toBeLessThanOrEqual(ROLL.max);
           expect(Math.abs(rollAt(hard))).toBeGreaterThanOrEqual(
             Math.abs(rollAt(soft))
           );
           expect(rollAt(hard) * hard).toBeLessThanOrEqual(0);
+        }
+      )
+    );
+  });
+
+  test("rides with hands forward and wide, poles trailing", () => {
+    const pose = runPose(carving(0));
+
+    for (const arm of pose.arms) {
+      expect(arm.swing).toBe(RUN_POSE.swing);
+      expect(arm.swing).toBeLessThan(0);
+      expect(arm.spread).toBe(RUN_POSE.spread);
+      expect(arm.pole).toBeCloseTo(
+        poleFor(RUN_POSE.trail, pose.crouch, pose.lean, arm.swing),
+        12
+      );
+    }
+  });
+
+  test("drives the inside hand forward through a turn", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ max: 0.03, min: 0.0005, noNaN: true }),
+        fc.boolean(),
+        (size, right) => {
+          const turn = right ? size : -size;
+          const [left, rightArm] = runPose(carving(turn)).arms;
+          const [inside, outside] = right ? [rightArm, left] : [left, rightArm];
+
+          expect(inside.swing).toBeLessThan(outside.swing);
+        }
+      )
+    );
+  });
+
+  test("a pole plant reaches the inside hand forward and swings its pole tip down", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ max: 1, min: 0.05, noNaN: true }),
+        fc.boolean(),
+        (reach, right) => {
+          const plant = right ? reach : -reach;
+          const free = runPose(carving(0)).arms;
+          const planted = runPose({ ...carving(0), plant }).arms;
+          const side = right ? 1 : 0;
+          const other = right ? 0 : 1;
+
+          expect(planted[side]?.swing).toBeLessThan(free[side]?.swing ?? 0);
+          expect(planted[side]?.pole).toBeLessThan(free[side]?.pole ?? 0);
+          expect(planted[other]).toEqual(free[other]);
+        }
+      )
+    );
+  });
+
+  test("keeps the shoulders turned down the fall line", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ max: 1.4, min: -1.4, noNaN: true }),
+        (heading) => {
+          expect(Math.abs(twistAt(heading))).toBeLessThanOrEqual(TWIST.max);
+          expect(twistAt(heading) * heading).toBeLessThanOrEqual(0);
         }
       )
     );

@@ -147,7 +147,30 @@ export const headingAt = (course: Course, y: number): number =>
     NORMAL_SPAN * 2
   );
 
-export type Rider = Point & Readonly<{ heading: number }>;
+export const TURN = { full: 0.0025, span: 40 } as const;
+
+export const PLANT = { firm: 0.25, span: 60 } as const;
+
+export const turnAt = (course: Course, y: number): number =>
+  (headingAt(course, y + TURN.span) - headingAt(course, y - TURN.span)) /
+  (TURN.span * 2);
+
+export const plantAt = (course: Course, y: number): number => {
+  const before = turnAt(course, y - PLANT.span);
+  const after = turnAt(course, y + PLANT.span);
+
+  const switching =
+    before * after < 0
+      ? Math.min(Math.abs(before), Math.abs(after)) / (TURN.full * PLANT.firm)
+      : 0;
+
+  const strength = Math.min(1, switching);
+
+  return Math.sign(after) * strength * strength * (3 - 2 * strength);
+};
+
+export type Rider = Point &
+  Readonly<{ heading: number; turn: number; plant: number }>;
 
 export const riderY = (
   scrollY: number,
@@ -163,7 +186,13 @@ export const riderAt = (
 ): Rider => {
   const y = riderY(scrollY, viewportHeight, pageTop);
 
-  return { heading: headingAt(course, y), x: xAt(course, y), y };
+  return {
+    heading: headingAt(course, y),
+    plant: plantAt(course, y),
+    turn: turnAt(course, y),
+    x: xAt(course, y),
+    y,
+  };
 };
 
 export const riderRange = (
