@@ -42,6 +42,8 @@ export const TRICKS: ReadonlyArray<TrickName> = [
   { flips: 0, grab: "safety", spins: 1 },
   { flips: 1, grab: "mute", spins: 0 },
   { flips: 0, grab: "mute", spins: 1 },
+  { flips: 1, grab: "safety", spins: 0 },
+  { flips: 0, grab: "mute", spins: 2 },
 ];
 
 export type Kicker = Readonly<{
@@ -152,12 +154,6 @@ const straights = (course: Course): ReadonlyArray<Range> => {
   }));
 };
 
-const spread = (count: number, wanted: number, index: number): boolean =>
-  count <= wanted ||
-  Array.from({ length: wanted }, (_, pick) =>
-    Math.round((pick * (count - 1)) / Math.max(1, wanted - 1))
-  ).includes(index);
-
 export const placeKickers = (
   course: Course,
   range: Range
@@ -174,9 +170,8 @@ export const placeKickers = (
         ? [{ air, lip }]
         : [];
     })
-    .filter((_, index, all) => spread(all.length, TRICKS.length, index))
     .flatMap(({ air, lip }, index) => {
-      const trick = TRICKS[index];
+      const trick = TRICKS[index % TRICKS.length];
 
       return trick === undefined
         ? []

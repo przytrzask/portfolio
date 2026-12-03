@@ -114,14 +114,13 @@ describe("placeKickers", () => {
     );
   });
 
-  test("places at most one kicker per trick, in run order, never overlapping", () => {
+  test("cycles through the tricks in run order, never overlapping", () => {
     fc.assert(
       fc.property(placed, ({ course: subject, range }) => {
         const found = placeKickers(subject, range);
 
-        expect(found.length).toBeLessThanOrEqual(TRICKS.length);
         expect(found.map((item) => item.trick)).toEqual(
-          TRICKS.slice(0, found.length)
+          found.map((_, index) => TRICKS[index % TRICKS.length])
         );
         found.slice(1).forEach((item, index) => {
           const before = found[index];
@@ -135,7 +134,7 @@ describe("placeKickers", () => {
     );
   });
 
-  test("spreads one kicker per trick along a long page", () => {
+  test("puts a kicker on every zone of a long page that has room", () => {
     const zones: ReadonlyArray<Zone> = [0, 1, 2, 3, 4, 5, 6, 7].map(
       (index) => ({
         bottom: index * 600 + 540,
@@ -149,7 +148,8 @@ describe("placeKickers", () => {
       { end: 4800, start: 700 }
     );
 
-    expect(found.map((item) => item.trick)).toEqual(TRICKS);
+    expect(found.length).toBeGreaterThan(TRICKS.length);
+    expect(new Set(found.map((item) => item.trick))).toEqual(new Set(TRICKS));
   });
 });
 
