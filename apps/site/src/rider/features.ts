@@ -266,36 +266,53 @@ const LINE_REACH = 280;
 
 const KINDS: ReadonlyArray<SceneryKind> = ["mountain", "tree", "rock"];
 
-const roomFor = (
+type Room = Readonly<{
+  line: number;
+  edge: number;
+  panel: number;
+  kicker: number;
+}>;
+
+const measureRoom = (
   course: Course,
   blocked: ReadonlyArray<Rect>,
   kicker: Kicker | undefined,
-  point: Point,
-  kind: SceneryKind
-): number => {
-  const rise = 1 + SCENERY[kind].height;
+  point: Point
+): Room => {
   const center = kicker === undefined ? undefined : kickerCenter(kicker);
 
-  return Math.min(
-    point.x - SCENERY.edge,
-    course.width - SCENERY.edge - point.x,
-    lineDistance(course, point, LINE_REACH) - SCENERY.clearance,
-    ...blocked.map(
-      (rect) =>
-        (Math.max(
-          rect.left - point.x,
-          point.x - rect.right,
-          rect.top - point.y,
-          point.y - rect.bottom
-        ) -
-          SCENERY.margin) /
-        rise
+  return {
+    edge: Math.min(
+      point.x - SCENERY.edge,
+      course.width - SCENERY.edge - point.x
     ),
-    center === undefined
-      ? Number.POSITIVE_INFINITY
-      : Math.hypot(point.x - center.x, point.y - center.y) - SCENERY.kicker
-  );
+    kicker:
+      center === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.hypot(point.x - center.x, point.y - center.y) - SCENERY.kicker,
+    line: lineDistance(course, point, LINE_REACH) - SCENERY.clearance,
+    panel: Math.min(
+      Number.POSITIVE_INFINITY,
+      ...blocked.map(
+        (rect) =>
+          Math.max(
+            rect.left - point.x,
+            point.x - rect.right,
+            rect.top - point.y,
+            point.y - rect.bottom
+          ) - SCENERY.margin
+      )
+    ),
+  };
 };
+
+const roomFor = (room: Room, kind: SceneryKind): number =>
+  Math.min(
+    room.edge,
+    room.line,
+    room.kicker,
+    room.panel / (1 + SCENERY[kind].height)
+  );
 
 export const placeScenery = (
   course: Course,
@@ -335,10 +352,10 @@ export const placeScenery = (
               ? "tree"
               : "rock";
 
+        const room = measureRoom(course, blocked, kicker, point);
+
         const kind = KINDS.slice(KINDS.indexOf(wanted)).find(
-          (candidate) =>
-            roomFor(course, blocked, kicker, point, candidate) >=
-            SCENERY[candidate].min
+          (candidate) => roomFor(room, candidate) >= SCENERY[candidate].min
         );
 
         if (kind === undefined) {
@@ -348,8 +365,7 @@ export const placeScenery = (
         const spec = SCENERY[kind];
 
         const size =
-          Math.min(spec.max, roomFor(course, blocked, kicker, point, kind)) *
-          (0.85 + roll(3) * 0.15);
+          Math.min(spec.max, roomFor(room, kind)) * (0.85 + roll(3) * 0.15);
 
         const item: Scenery = {
           heading: roll(4) * Math.PI * 2,

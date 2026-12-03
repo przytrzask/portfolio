@@ -70,7 +70,9 @@ const borrow = (course: Course, from: Zone, to: Zone, zone: Zone): number => {
 
 export type Crossing = Range & Readonly<{ from: Zone; to: Zone }>;
 
-export const crossings = (course: Course): ReadonlyArray<Crossing> =>
+const crossingCache = new WeakMap<Course, ReadonlyArray<Crossing>>();
+
+const computeCrossings = (course: Course): ReadonlyArray<Crossing> =>
   course.zones.slice(1).flatMap((to, index) => {
     const from = course.zones[index];
 
@@ -85,6 +87,20 @@ export const crossings = (course: Course): ReadonlyArray<Crossing> =>
           },
         ];
   });
+
+export const crossings = (course: Course): ReadonlyArray<Crossing> => {
+  const cached = crossingCache.get(course);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const computed = computeCrossings(course);
+
+  crossingCache.set(course, computed);
+
+  return computed;
+};
 
 const crossX = (course: Course, crossing: Crossing, y: number): number => {
   const { end, from, start, to } = crossing;
