@@ -77,7 +77,7 @@ export const llmsTxt = (
     "",
     `> ${record.profile.headline}`,
     "",
-    `${record.profile.target_role}. Every case study below is also published as Markdown. Facts still missing are marked [ask: …] rather than invented.`,
+    `${record.profile.target_role}. Every case study below is also published as Markdown.`,
     "",
     "## Links",
     "",

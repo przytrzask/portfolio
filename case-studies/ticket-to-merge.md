@@ -25,11 +25,11 @@ I designed, built and run the loop on my own. It runs on a Mac mini under launch
 
 ### What went wrong
 
-The first version of the gate had hard rules for diff size, routes and retry counts. They sent good pull requests to review for reasons that said nothing about whether the change was correct. I compared the gate's calls with human review labels and removed those rules. The weight moved to verification evidence, and I loosened the classifier's risk threshold slightly after a reviewed case. [ask: a failure in your own words, if you want a different one]
+The first version of the gate had hard rules for diff size, routes and retry counts. They sent good pull requests to review for reasons that said nothing about whether the change was correct. I compared the gate's calls with human review labels and removed those rules. The weight moved to verification evidence, and I loosened the classifier's risk threshold slightly after a reviewed case.
 
 ### Result
 
-101 tickets have gone through the loop. 23 were auto-merged, with 0 bad AUTO calls: no auto-merge was later changed or declined by a human. Everything else went to human review, or was stopped as blocked or skipped. [ask: any time-saved or throughput figure you have permission to share]
+101 tickets have gone through the loop. 23 were auto-merged, with 0 bad AUTO calls: no auto-merge was later changed or declined by a human. Everything else went to human review, or was stopped as blocked or skipped.
 
 ## The evidence
 
@@ -50,7 +50,5 @@ flowchart TD
   G -- REVIEW --> H[human review]
 ```
 
-- Tests and CI: [ask: tests for the loop itself, if any]. The local checks in the gate stand in for CI on the client's pull requests.
+- Tests and CI: The local checks in the gate stand in for CI on the client's pull requests.
 - Eval results: the gate's AUTO and REVIEW calls were calibrated against human review labels. No AUTO call was overturned.
-- Screenshot or short clip: [ask: an NDA-safe clip or screenshot of the loop, with client details removed]
-- What I'd do next: [ask: what you would do next]

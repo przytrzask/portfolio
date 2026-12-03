@@ -1,12 +1,12 @@
 # An AI endurance coach that has to pass a 40-case eval gate before every deploy
 
-**Live:** [ask: a public URL to cite, or a 60-second demo clip] · **Code:** private repo, code available on request · **Skills proven:** TypeScript, Effect, Cloudflare Workers, Cloudflare D1, Cloudflare Queues, Claude API, LLM evals, OAuth, XState, Foldkit, Alchemy, Vitest, Property-based testing, CI/CD
+**Code:** private repo, code available on request · **Skills proven:** TypeScript, Effect, Cloudflare Workers, Cloudflare D1, Cloudflare Queues, Claude API, LLM evals, OAuth, XState, Foldkit, Alchemy, Vitest, Property-based testing, CI/CD
 
 ## The story
 
 ### Context
 
-suunto-coach is an endurance-coaching web app. An athlete signs in with an email magic link and connects their own Suunto account through Suunto's official MCP server. A coach backed by Claude then chats with them, using typed UI blocks such as choice chips, a date picker, a number stepper and a goal card. It drafts a phased training plan from their real training history. Training data is private health data, so every store query is filtered by the signed-in athlete. [ask: why you built it and who it is for, in one sentence]
+suunto-coach is an endurance-coaching web app. An athlete signs in with an email magic link and connects their own Suunto account through Suunto's official MCP server. A coach backed by Claude then chats with them, using typed UI blocks such as choice chips, a date picker, a number stepper and a goal card. It drafts a phased training plan from their real training history. Training data is private health data, so every store query is filtered by the signed-in athlete.
 
 ### My role and constraints
 
@@ -32,7 +32,7 @@ The eval dropped to 37/40 on two of three runs, below the 95% gate (38/40). In t
 
 ### Result
 
-The coach runs on a staging stage on Cloudflare: the Website Worker, a private RPC Worker, D1, Queues and email sign-in, all declared with Alchemy. The eval gate passes at 39/40 and 40/40, and every staging deploy has to clear it first. [ask: any users or outcome you can share]
+The coach runs on a staging stage on Cloudflare: the Website Worker, a private RPC Worker, D1, Queues and email sign-in, all declared with Alchemy. The eval gate passes at 39/40 and 40/40, and every staging deploy has to clear it first.
 
 ## The evidence
 
@@ -54,5 +54,3 @@ flowchart TD
 
 - Tests and CI: about 350 test cases across the repo (some come with the Rat Stack base), including property tests on the plan rules, a model test of the plan state machine, 19 Foldkit scene tests and 3 browser end-to-end tests (one chats to a plan with real Claude). CI runs check, test and build on every push and pull request.
 - Eval results: 40 cases, 95% gate. 37/40 before the fix, then 39/40 and 40/40.
-- Screenshot or short clip: [ask: 60-second demo clip]
-- What I'd do next: [ask: what you would do next]
