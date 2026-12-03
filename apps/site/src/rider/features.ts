@@ -12,10 +12,10 @@ export const KICKER = {
   height: 36,
   land: 80,
   lead: 240,
-  maxAir: 180,
+  maxAir: 240,
   minAir: 140,
   ramp: 84,
-  settle: 0.5,
+  straight: 0.7,
   table: 12,
   width: 92,
 } as const;
@@ -86,12 +86,15 @@ const bump = (from: number, to: number, y: number): number =>
     ? 0
     : Math.sin((Math.PI * (y - from)) / (to - from)) ** 2;
 
-const RAMP_TOP = KICKER.table;
-
 const RAMP_FOOT = KICKER.ramp + KICKER.table;
 
+const downhill = (heading: number): number => Math.abs(Math.cos(heading));
+
+export const rampFoot = (kicker: Kicker): number =>
+  RAMP_FOOT * downhill(kicker.heading);
+
 export const trickStart = (kicker: Kicker): number =>
-  kicker.lip - RAMP_FOOT - KICKER.approach;
+  kicker.lip - rampFoot(kicker) - KICKER.approach;
 
 export const trickEnd = (kicker: Kicker): number =>
   kicker.lip + kicker.air + KICKER.land;
@@ -110,7 +113,9 @@ export const trickAt = (kicker: Kicker, y: number): Trick => {
   const land = lip + air;
   const u = clamp01((y - lip) / air);
   const airborne = y > lip && y < land ? 4 * u * (1 - u) : 0;
-  const onRamp = clamp01((y - (lip - RAMP_FOOT)) / KICKER.ramp) ** 2;
+  const top = KICKER.table * downhill(kicker.heading);
+  const foot = rampFoot(kicker);
+  const onRamp = clamp01((y - (lip - foot)) / (foot - top)) ** 2;
   const ramp = y <= lip ? onRamp : 1 - u;
   const turn = Math.min(1, smootherstep(u));
 
@@ -119,9 +124,8 @@ export const trickAt = (kicker: Kicker, y: number): Trick => {
   return {
     airborne,
     crouch:
-      TRICK.load * bump(trickStart(kicker), lip - RAMP_TOP, y) -
-      TRICK.pop *
-        bump(lip - RAMP_TOP - KICKER.approach / 2, lip + air * 0.3, y) +
+      TRICK.load * bump(trickStart(kicker), lip - top, y) -
+      TRICK.pop * bump(lip - top - KICKER.approach / 2, lip + air * 0.3, y) +
       TRICK.land * bump(land - air * 0.1, trickEnd(kicker), y),
     flip: TURN * trick.flips * turn,
     grab,
@@ -140,62 +144,45 @@ export const trickOn = (kickers: ReadonlyArray<Kicker>, y: number): Trick => {
   return kicker === undefined ? NO_TRICK : trickAt(kicker, y);
 };
 
-export const straights = (course: Course): ReadonlyArray<Range> => {
-  const cross = crossings(course);
-
-  return course.zones.map((zone) => ({
-    end: Math.min(
-      zone.bottom,
-      ...cross.filter((c) => c.from === zone).map((c) => c.start)
-    ),
-    start: Math.max(
-      zone.top,
-      ...cross.filter((c) => c.to === zone).map((c) => c.end)
-    ),
-  }));
-};
-
 export const placeKickers = (
   course: Course,
   range: Range
 ): ReadonlyArray<Kicker> => {
   const earliest = range.start + KICKER.lead;
 
-  return straights(course)
-    .flatMap((straight) => {
-      const start = Math.max(straight.start, earliest + KICKER.approach);
-      const room = straight.end - start - RAMP_FOOT;
-      const air = Math.min(KICKER.maxAir, room);
-      const first = start + RAMP_FOOT;
+  return crossings(course)
+    .flatMap((crossing) => {
+      const middle = (crossing.start + crossing.end) / 2;
+      const straight = (crossing.end - crossing.start) * KICKER.straight;
 
-      const shift = Math.max(
-        0,
-        Math.min(
-          (room - air) * KICKER.settle,
-          range.end - KICKER.land - air - first
-        )
-      );
+      const centre = (foot: number) => {
+        const air = Math.min(KICKER.maxAir, straight - foot);
 
-      const lip = first + shift;
+        return { air, lip: middle - air / 2 + foot / 2 };
+      };
 
-      return air >= KICKER.minAir && lip + air + KICKER.land <= range.end
-        ? [{ air, lip }]
+      const guess = centre(RAMP_FOOT * downhill(headingAt(course, middle)));
+      const foot = RAMP_FOOT * downhill(headingAt(course, guess.lip));
+      const { air, lip } = centre(foot);
+      const heading = headingAt(course, lip);
+
+      const kicker = {
+        air,
+        heading,
+        lip,
+        x: xAt(course, lip),
+      };
+
+      return air >= KICKER.minAir &&
+        lip - foot - KICKER.approach >= earliest &&
+        lip + air + KICKER.land <= range.end
+        ? [kicker]
         : [];
     })
-    .flatMap(({ air, lip }, index) => {
+    .flatMap((kicker, index) => {
       const trick = TRICKS[index % TRICKS.length];
 
-      return trick === undefined
-        ? []
-        : [
-            {
-              air,
-              heading: headingAt(course, lip),
-              lip,
-              trick,
-              x: xAt(course, lip),
-            },
-          ];
+      return trick === undefined ? [] : [{ ...kicker, trick }];
     });
 };
 

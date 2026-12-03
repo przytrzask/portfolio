@@ -12,7 +12,7 @@ import {
   lineDistance,
   placeScenery,
   type Rect,
-  straights,
+  rampFoot,
   SCENERY,
   NO_TRICK,
   placeKickers,
@@ -87,23 +87,18 @@ const close = (a: Trick, b: Trick, tolerance: number): boolean =>
   turnDistance(a.flip, b.flip) <= tolerance;
 
 describe("placeKickers", () => {
-  test("puts each ramp and its air on one zone's carve, clear of every crossing", () => {
+  test("puts each ramp and its air inside one crossing, so the rider flies across the gap", () => {
     fc.assert(
       fc.property(placed, ({ course: subject, range }) => {
         for (const found of placeKickers(subject, range)) {
-          const from = found.lip - KICKER.ramp - KICKER.table;
+          const from = found.lip - rampFoot(found);
           const to = found.lip + found.air;
 
           expect(
-            subject.zones.some((zone) => from >= zone.top && to <= zone.bottom)
+            crossings(subject).some(
+              (crossing) => from >= crossing.start && to <= crossing.end
+            )
           ).toBe(true);
-
-          for (const crossing of crossings(subject)) {
-            expect(
-              to <= crossing.start + 1e-6 || from >= crossing.end - 1e-6
-            ).toBe(true);
-          }
-
           expect(trickStart(found)).toBeGreaterThanOrEqual(
             range.start + KICKER.lead
           );
@@ -115,34 +110,25 @@ describe("placeKickers", () => {
     );
   });
 
-  test("sits the kicker in the middle of its straight, not right after the turn", () => {
-    const zones: ReadonlyArray<Zone> = [0, 1, 2, 3].map((index) => ({
-      bottom: index * 1200 + 1100,
-      side: index % 2 === 0 ? "left" : "right",
-      top: index * 1200,
-    }));
+  test("centres the ramp and the air on the crossing", () => {
+    fc.assert(
+      fc.property(placed, ({ course: subject, range }) => {
+        for (const found of placeKickers(subject, range)) {
+          const crossing = crossings(subject).find(
+            (candidate) =>
+              found.lip > candidate.start && found.lip < candidate.end
+          );
 
-    const subject = { width: 1440, zones };
-    const range = { end: 4700, start: 0 };
-    const found = placeKickers(subject, range);
+          const before = found.lip - rampFoot(found) - (crossing?.start ?? 0);
+          const after = (crossing?.end ?? 0) - (found.lip + found.air);
 
-    expect(found.length).toBeGreaterThan(1);
-
-    for (const item of found.slice(1)) {
-      const straight = straights(subject).find(
-        (candidate) => item.lip > candidate.start && item.lip < candidate.end
-      );
-
-      expect(straight).toBeDefined();
-
-      const before =
-        trickStart(item) + KICKER.approach - (straight?.start ?? 0);
-
-      const after = (straight?.end ?? 0) - (item.lip + item.air);
-
-      expect(before).toBeGreaterThan(100);
-      expect(Math.abs(before - after)).toBeLessThan(1e-6);
-    }
+          expect(crossing).toBeDefined();
+          expect(Math.abs(before - after)).toBeLessThanOrEqual(
+            ((crossing?.end ?? 0) - (crossing?.start ?? 0)) * 0.05
+          );
+        }
+      })
+    );
   });
 
   test("cycles through the tricks in run order, never overlapping", () => {
@@ -165,7 +151,7 @@ describe("placeKickers", () => {
     );
   });
 
-  test("puts a kicker on every zone of a long page that has room", () => {
+  test("puts a kicker on every crossing of a long page, airing every trick", () => {
     const zones: ReadonlyArray<Zone> = [0, 1, 2, 3, 4, 5, 6, 7].map(
       (index) => ({
         bottom: index * 600 + 540,
@@ -174,13 +160,15 @@ describe("placeKickers", () => {
       })
     );
 
-    const found = placeKickers(
-      { width: 1440, zones },
-      { end: 4800, start: 700 }
-    );
+    const subject = { width: 1440, zones };
+    const found = placeKickers(subject, { end: 4800, start: 700 });
 
     expect(found.length).toBeGreaterThan(TRICKS.length);
     expect(new Set(found.map((item) => item.trick))).toEqual(new Set(TRICKS));
+
+    for (const item of found) {
+      expect(Math.abs(item.heading)).toBeGreaterThan(0.8);
+    }
   });
 });
 
