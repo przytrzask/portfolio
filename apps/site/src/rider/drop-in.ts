@@ -1,3 +1,4 @@
+import { NO_TRICK, type Trick } from "./features.ts";
 import { HERO_BOX, HERO_CAMERA, HERO_POSE } from "./skier-view.ts";
 
 export const DROP_SCREENS = 0.45;
@@ -75,15 +76,23 @@ export const runPose = (heading: number): Pose => ({
 export const rollAt = (heading: number): number =>
   Math.min(ROLL.max, Math.max(-ROLL.max, -heading * ROLL.perHeading));
 
-export const runFrame = (rider: Start): DropIn => ({
-  box: { size: RIDER_SIZE, x: rider.x, y: rider.y },
-  camera: 1,
-  pose: runPose(rider.heading),
-  roll: rollAt(rider.heading),
-  t: 1,
-  twist: 0,
-  yaw: rider.heading,
-});
+export const runFrame = (rider: Start, trick: Trick = NO_TRICK): DropIn => {
+  const pose = runPose(rider.heading);
+
+  return {
+    box: { size: RIDER_SIZE * (1 + trick.lift), x: rider.x, y: rider.y },
+    camera: 1,
+    pose: {
+      arms: pose.arms + trick.arms,
+      crouch: pose.crouch + trick.crouch,
+      lean: pose.lean,
+    },
+    roll: rollAt(rider.heading) * (1 - trick.airborne),
+    t: 1,
+    twist: 0,
+    yaw: rider.heading + trick.spin,
+  };
+};
 
 export const dropIn = (
   scrollY: number,
