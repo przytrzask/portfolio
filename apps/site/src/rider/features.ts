@@ -11,7 +11,7 @@ export const KICKER = {
   approach: 50,
   height: 36,
   land: 80,
-  lead: 240,
+  lead: 20,
   maxAir: 240,
   minAir: 140,
   ramp: 84,
