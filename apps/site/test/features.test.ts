@@ -4,6 +4,8 @@ import { describe, expect, test } from "vitest";
 import { runFrame } from "../src/rider/drop-in.ts";
 import {
   airRange,
+  dropCorridor,
+  grow,
   KICKER,
   type Kicker,
   kickerCenter,
@@ -360,5 +362,54 @@ describe("placeScenery", () => {
     expect(scenery.some((item) => item.kind === "rock")).toBe(true);
     expect(scenery.some((item) => item.kind === "mountain")).toBe(true);
     expect(scenery.some((item) => item.kind === "tree")).toBe(true);
+  });
+});
+
+describe("grow", () => {
+  test("keeps the hero terrain flat at the horizon and full size once the camera looks down", () => {
+    expect(grow(0)).toBe(0);
+    expect(grow(1)).toBe(1);
+
+    fc.assert(
+      fc.property(
+        fc.double({ max: 1, min: 0, noNaN: true }),
+        fc.double({ max: 1, min: 0, noNaN: true }),
+        (a, b) => {
+          const [low, high] = a <= b ? [a, b] : [b, a];
+
+          expect(grow(low)).toBeLessThanOrEqual(grow(high));
+          expect(grow(low)).toBeGreaterThanOrEqual(0);
+          expect(grow(high)).toBeLessThanOrEqual(1);
+        }
+      )
+    );
+  });
+});
+
+describe("dropCorridor", () => {
+  test("covers the skier's hero box and the run's first point", () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          size: fc.integer({ max: 1000, min: 200 }),
+          x: fc.integer({ max: 2000, min: 0 }),
+          y: fc.integer({ max: 1000, min: 0 }),
+        }),
+        fc.record({
+          x: fc.integer({ max: 2000, min: 0 }),
+          y: fc.integer({ max: 2000, min: 0 }),
+        }),
+        (from, to) => {
+          const rect = dropCorridor(from, to);
+
+          for (const point of [from, to]) {
+            expect(point.x).toBeGreaterThanOrEqual(rect.left);
+            expect(point.x).toBeLessThanOrEqual(rect.right);
+            expect(point.y).toBeGreaterThanOrEqual(rect.top);
+            expect(point.y).toBeLessThanOrEqual(rect.bottom);
+          }
+        }
+      )
+    );
   });
 });

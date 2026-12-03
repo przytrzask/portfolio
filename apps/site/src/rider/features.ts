@@ -185,6 +185,29 @@ export const SCENERY = {
 
 export const TERRAIN_CAMERA = { height: 0.8 } as const;
 
+export const GROW = { from: 0.15, to: 0.8 } as const;
+
+export const grow = (tilt: number): number => {
+  const t = Math.min(
+    1,
+    Math.max(0, (tilt - GROW.from) / (GROW.to - GROW.from))
+  );
+
+  return t * t * (3 - 2 * t);
+};
+
+export const HERO_CLEAR = { below: 60, half: 0.22, side: 0.5 } as const;
+
+export const dropCorridor = (
+  from: Readonly<{ x: number; y: number; size: number }>,
+  to: Point
+): Rect => ({
+  bottom: Math.max(from.y, to.y) + HERO_CLEAR.below,
+  left: Math.min(from.x, to.x) - from.size * HERO_CLEAR.half,
+  right: Math.max(from.x, to.x) + from.size * HERO_CLEAR.half,
+  top: Math.min(from.y - from.size * HERO_CLEAR.side, to.y),
+});
+
 const PATH_STEP = 6;
 
 export const random = (seed: number): number => {

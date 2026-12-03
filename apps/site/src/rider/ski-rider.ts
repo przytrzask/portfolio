@@ -23,6 +23,7 @@ import {
 import { SKI_RIDER_TAG } from "./element.ts";
 import {
   airRange,
+  dropCorridor,
   type Kicker,
   placeKicker,
   placeScenery,
@@ -434,23 +435,27 @@ class SkiRider extends HTMLElement {
       String(gap === undefined ? 0 : gap.end - gap.start)
     );
 
+    const from = measureHero(page, viewport);
+    const to = onScreen(place, drop);
+
+    const corridor = dropCorridor(
+      { size: from.size, x: from.x - pageBox.left, y: from.y - pageTop },
+      { x: to.x - pageBox.left, y: to.y + drop - pageTop }
+    );
+
     this.#terrain?.place(
       kicker,
       placeScenery(
         course,
-        measurePanels(page, pageTop, pageBox.left),
-        { end: height, start: range.start },
+        [...measurePanels(page, pageTop, pageBox.left), corridor],
+        { end: height, start: 0 },
         kicker
       ),
-      placeBackdrop(width, viewport.height / 2 - pageTop)
+      placeBackdrop(width, viewport.height / 2 - pageTop),
+      range.start
     );
 
-    this.#stage = {
-      ...place,
-      from: measureHero(page, viewport),
-      kicker,
-      to: onScreen(place, drop),
-    };
+    this.#stage = { ...place, from, kicker, to };
     this.#draw();
     this.#internals.states.add(RUNNING_STATE);
   }

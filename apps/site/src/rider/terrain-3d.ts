@@ -21,6 +21,7 @@ import {
 import type { Viewport } from "./drop-in.ts";
 import {
   KICKER,
+  grow,
   type Kicker,
   random,
   type Scenery,
@@ -41,7 +42,8 @@ export type Terrain3D = Readonly<{
   place: (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    backdrop: ReadonlyArray<Backdrop>
+    backdrop: ReadonlyArray<Backdrop>,
+    growUntil: number
   ) => void;
   draw: (view: TerrainView) => void;
   dispose: () => void;
@@ -432,6 +434,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const stone = skinMaterial(atlas, STONE);
   const scene = new Scene();
   const features = new Group();
+  const rising = new Group();
   const backdrop = new Group();
   const camera = new PerspectiveCamera(60, 1, 1, 20_000);
   const skins = new Map<string, ShaderMaterial>();
@@ -460,10 +463,10 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
 
   renderer.setPixelRatio(Math.min(MAX_PIXEL_RATIO, pixelRatio));
   renderer.setClearColor(0x000000, 0);
-  scene.add(features, backdrop);
+  scene.add(features, rising, backdrop);
 
   const clear = (): void => {
-    [features, backdrop].forEach((group) => {
+    [features, rising, backdrop].forEach((group) => {
       group.children.forEach((child) => {
         if (child instanceof Mesh) {
           child.geometry.dispose();
@@ -491,7 +494,8 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const place = (
     kicker: Kicker | undefined,
     scenery: ReadonlyArray<Scenery>,
-    far: ReadonlyArray<Backdrop>
+    far: ReadonlyArray<Backdrop>,
+    growUntil: number
   ): void => {
     clear();
 
@@ -526,7 +530,8 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
           item.x,
           item.y,
           item.heading,
-          item.kind === "tree" ? pine : stone
+          item.kind === "tree" ? pine : stone,
+          item.y < growUntil ? rising : features
         )
       );
     });
@@ -550,6 +555,13 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     camera.lookAt(...pose.target);
     camera.updateProjectionMatrix();
     backdrop.visible = view.tilt < 1;
+
+    const height = grow(view.tilt);
+
+    rising.visible = height > 0;
+    rising.children.forEach((child) => {
+      child.scale.setScalar(Math.max(height, 1e-3));
+    });
     renderer.render(scene, camera);
   };
 
