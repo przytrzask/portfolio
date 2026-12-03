@@ -19,7 +19,7 @@ I led it end to end, for every Housecall Pro customer running payroll: React and
 
 ### What went wrong
 
-Customers who already had an integration through a different partner hit a broken flow, and the third party answered with an error that didn't say what was wrong.
+Customers who already had an integration through a different partner hit a broken flow. At first it failed silently: the partner answered with a validation error that had nothing to do with the real cause. We mapped that response to a readable error, so the customer now sees what is wrong instead of a dead end.
 
 ### Result
 
