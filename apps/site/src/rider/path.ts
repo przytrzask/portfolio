@@ -33,7 +33,7 @@ export const MAX_TANGENT = 2;
 
 export const CROSS_SLOPE = 3;
 
-export const CROSS_ROOM = 0.25;
+export const CROSS_ROOM = 0.16;
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 

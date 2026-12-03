@@ -12,6 +12,7 @@ import {
   lineDistance,
   placeScenery,
   type Rect,
+  straights,
   SCENERY,
   NO_TRICK,
   placeKickers,
@@ -112,6 +113,36 @@ describe("placeKickers", () => {
         }
       })
     );
+  });
+
+  test("sits the kicker in the middle of its straight, not right after the turn", () => {
+    const zones: ReadonlyArray<Zone> = [0, 1, 2, 3].map((index) => ({
+      bottom: index * 1200 + 1100,
+      side: index % 2 === 0 ? "left" : "right",
+      top: index * 1200,
+    }));
+
+    const subject = { width: 1440, zones };
+    const range = { end: 4700, start: 0 };
+    const found = placeKickers(subject, range);
+
+    expect(found.length).toBeGreaterThan(1);
+
+    for (const item of found.slice(1)) {
+      const straight = straights(subject).find(
+        (candidate) => item.lip > candidate.start && item.lip < candidate.end
+      );
+
+      expect(straight).toBeDefined();
+
+      const before =
+        trickStart(item) + KICKER.approach - (straight?.start ?? 0);
+
+      const after = (straight?.end ?? 0) - (item.lip + item.air);
+
+      expect(before).toBeGreaterThan(100);
+      expect(Math.abs(before - after)).toBeLessThan(1e-6);
+    }
   });
 
   test("cycles through the tricks in run order, never overlapping", () => {

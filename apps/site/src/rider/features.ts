@@ -12,9 +12,10 @@ export const KICKER = {
   height: 36,
   land: 80,
   lead: 240,
-  maxAir: 240,
+  maxAir: 180,
   minAir: 140,
   ramp: 84,
+  settle: 0.5,
   table: 12,
   width: 92,
 } as const;
@@ -139,7 +140,7 @@ export const trickOn = (kickers: ReadonlyArray<Kicker>, y: number): Trick => {
   return kicker === undefined ? NO_TRICK : trickAt(kicker, y);
 };
 
-const straights = (course: Course): ReadonlyArray<Range> => {
+export const straights = (course: Course): ReadonlyArray<Range> => {
   const cross = crossings(course);
 
   return course.zones.map((zone) => ({
@@ -163,8 +164,19 @@ export const placeKickers = (
   return straights(course)
     .flatMap((straight) => {
       const start = Math.max(straight.start, earliest + KICKER.approach);
-      const air = Math.min(KICKER.maxAir, straight.end - start - RAMP_FOOT);
-      const lip = start + RAMP_FOOT;
+      const room = straight.end - start - RAMP_FOOT;
+      const air = Math.min(KICKER.maxAir, room);
+      const first = start + RAMP_FOOT;
+
+      const shift = Math.max(
+        0,
+        Math.min(
+          (room - air) * KICKER.settle,
+          range.end - KICKER.land - air - first
+        )
+      );
+
+      const lip = first + shift;
 
       return air >= KICKER.minAir && lip + air + KICKER.land <= range.end
         ? [{ air, lip }]
