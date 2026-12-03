@@ -40,7 +40,7 @@ export type TerrainView = Readonly<{
 export type Terrain3D = Readonly<{
   canvas: HTMLCanvasElement;
   place: (
-    kicker: Kicker | undefined,
+    kickers: ReadonlyArray<Kicker>,
     scenery: ReadonlyArray<Scenery>,
     backdrop: ReadonlyArray<Backdrop>,
     growUntil: number
@@ -492,7 +492,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   };
 
   const place = (
-    kicker: Kicker | undefined,
+    kickers: ReadonlyArray<Kicker>,
     scenery: ReadonlyArray<Scenery>,
     far: ReadonlyArray<Backdrop>,
     growUntil: number
@@ -512,14 +512,14 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
       );
     });
 
-    if (kicker !== undefined) {
+    kickers.forEach((kicker) => {
       add(
         withCap(kickerGeometry(), NO_CAP),
         kicker.x,
         kicker.lip,
         kicker.heading
       );
-    }
+    });
 
     scenery.forEach((item) => {
       const parts = BUILD[item.kind](item);

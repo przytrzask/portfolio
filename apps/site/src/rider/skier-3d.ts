@@ -44,11 +44,15 @@ const VIEW_FOV =
 
 type Rig = Readonly<{
   root: Group;
+  bank: Group;
   pivot: Group;
+  inner: Group;
+  skis: Group;
   shins: Group;
   thighs: Group;
   hip: Group;
   arms: ReadonlyArray<Group>;
+  poles: ReadonlyArray<Group>;
 }>;
 
 const group = (x = 0, y = 0, z = 0): Group => {
@@ -59,11 +63,30 @@ const group = (x = 0, y = 0, z = 0): Group => {
   return node;
 };
 
+const POLE_HALF = 0.53;
+
+const [, POLE_Y, POLE_Z] = RIG.pole.position;
+
+const POLE_REST = RIG.pole.rotation[0];
+
+const GRIP = {
+  y: POLE_Y + POLE_HALF * Math.cos(POLE_REST),
+  z: POLE_Z + POLE_HALF * Math.sin(POLE_REST),
+} as const;
+
+const ANGULATION = { hip: 0.45, shin: -0.35, thigh: 0.1 } as const;
+
+const BANK_LIFT = 0.08;
+
+const FOLD_CENTER = 0.45;
+
 const buildRig = (part: (name: Part) => Object3D): Rig => {
   const root = group();
+  const bank = group();
   const pivot = group(0, RIG.pivotY, 0);
   const inner = group(0, -RIG.pivotY, 0);
-  const skis = group();
+  const skis = group(0, RIG.ankleY, 0);
+  const feet = group(0, -RIG.ankleY, 0);
   const shins = group(0, RIG.ankleY, 0);
   const thighs = group(0, RIG.kneeY - RIG.ankleY, 0);
   const hip = group(0, RIG.hipY - RIG.kneeY, 0);
@@ -72,16 +95,26 @@ const buildRig = (part: (name: Part) => Object3D): Rig => {
     const ski = part("SkiL");
 
     ski.position.set(x, RIG.ski.y, RIG.ski.z);
-    skis.add(ski);
+    feet.add(ski);
   }
 
-  const arms = [-RIG.armX, RIG.armX].map((x) => {
-    const arm = group(x, RIG.shoulderY, 0);
+  feet.add(part("Boots"));
+  skis.add(feet);
+
+  const poles = [-RIG.armX, RIG.armX].map(() => {
+    const grip = group(0, GRIP.y, GRIP.z);
     const pole = part("PoleL");
 
-    pole.position.set(...RIG.pole.position);
-    pole.rotation.set(...RIG.pole.rotation);
-    arm.add(part("ArmL"), pole);
+    pole.position.set(0, -POLE_HALF, 0);
+    grip.add(pole);
+
+    return grip;
+  });
+
+  const arms = [-RIG.armX, RIG.armX].map((x, index) => {
+    const arm = group(x, RIG.shoulderY, 0);
+
+    arm.add(part("ArmL"), ...poles.slice(index, index + 1));
 
     return arm;
   });
@@ -89,22 +122,56 @@ const buildRig = (part: (name: Part) => Object3D): Rig => {
   hip.add(part("Torso"), ...arms);
   thighs.add(part("Thighs"), hip);
   shins.add(part("Shins"), thighs);
-  inner.add(skis, part("Boots"), shins);
+  inner.add(skis, shins);
   pivot.add(inner);
-  root.add(pivot);
+  bank.add(pivot);
+  root.add(bank);
 
-  return { arms, hip, pivot, root, shins, thighs };
+  return { arms, bank, hip, inner, pivot, poles, root, shins, skis, thighs };
 };
 
+const mix = (from: number, to: number, t: number): number =>
+  from + (to - from) * t;
+
 const poseRig = (rig: Rig, frame: SkierFrame): void => {
-  rig.shins.rotation.x = RIG.perCrouch.shin * frame.pose.crouch;
-  rig.thighs.rotation.x = RIG.perCrouch.thigh * frame.pose.crouch;
-  rig.hip.rotation.x = RIG.perCrouch.hip * frame.pose.crouch + frame.pose.lean;
-  rig.hip.rotation.y = frame.twist;
-  rig.arms.forEach((arm) => {
-    arm.rotation.x = frame.pose.arms;
+  const { crouch, fold, legs, lean, skis } = frame.pose;
+  const shin = RIG.perCrouch.shin * crouch;
+  const thigh = RIG.perCrouch.thigh * crouch;
+  const hip = RIG.perCrouch.hip * crouch + lean;
+  const center = mix(RIG.pivotY, FOLD_CENTER, fold);
+
+  rig.shins.rotation.set(
+    mix(shin, legs.shin, fold),
+    0,
+    ANGULATION.shin * frame.roll
+  );
+  rig.thighs.rotation.set(
+    mix(thigh, legs.thigh, fold),
+    0,
+    ANGULATION.thigh * frame.roll
+  );
+  rig.hip.rotation.set(
+    mix(hip, legs.torso - legs.shin - legs.thigh, fold),
+    frame.twist,
+    ANGULATION.hip * frame.roll
+  );
+  rig.arms.forEach((arm, index) => {
+    const pose = frame.pose.arms[index];
+    const side = index === 0 ? -1 : 1;
+    const pole = rig.poles[index];
+
+    if (pose !== undefined) {
+      arm.rotation.set(pose.swing, 0, side * pose.spread);
+      pole?.rotation.set(pose.pole, 0, -side * pose.spread * 0.6);
+    }
   });
-  rig.pivot.rotation.z = frame.roll;
+  rig.skis.position.y = RIG.ankleY + skis.lift;
+  rig.skis.rotation.set(skis.pitch, skis.yaw, skis.roll);
+  rig.pivot.position.y = center;
+  rig.inner.position.y = -center;
+  rig.pivot.rotation.set(-frame.flip, 0, frame.tilt);
+  rig.bank.rotation.z = -frame.roll;
+  rig.bank.position.y = Math.abs(Math.sin(frame.roll)) * BANK_LIFT;
   rig.root.rotation.y = frame.yaw;
 };
 

@@ -20,8 +20,7 @@ export const KICKER = {
 } as const;
 
 export const TRICK = {
-  arms: 1.1,
-  grab: 0.4,
+  grab: { from: 0.2, to: 0.8 },
   land: 0.4,
   lift: 0.5,
   load: 0.25,
@@ -31,27 +30,48 @@ export const TRICK = {
 
 export const TURN = Math.PI * 2;
 
+export type GrabKind = "safety" | "mute";
+
+export type TrickName = Readonly<{
+  spins: number;
+  flips: number;
+  grab: GrabKind;
+}>;
+
+export const TRICKS: ReadonlyArray<TrickName> = [
+  { flips: 0, grab: "safety", spins: 1 },
+  { flips: 1, grab: "mute", spins: 0 },
+  { flips: 0, grab: "mute", spins: 1 },
+];
+
 export type Kicker = Readonly<{
   lip: number;
   x: number;
   heading: number;
   air: number;
+  trick: TrickName;
 }>;
 
 export type Trick = Readonly<{
   lift: number;
   airborne: number;
   spin: number;
+  flip: number;
   crouch: number;
-  arms: number;
+  grab: number;
+  kind: GrabKind;
+  tuck: number;
 }>;
 
 export const NO_TRICK: Trick = {
   airborne: 0,
-  arms: 0,
   crouch: 0,
+  flip: 0,
+  grab: 0,
+  kind: "safety",
   lift: 0,
   spin: 0,
+  tuck: 0,
 };
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -83,26 +103,38 @@ export const trickAt = (kicker: Kicker, y: number): Trick => {
     return NO_TRICK;
   }
 
-  const { air, lip } = kicker;
+  const { air, lip, trick } = kicker;
   const land = lip + air;
   const u = clamp01((y - lip) / air);
   const airborne = y > lip && y < land ? 4 * u * (1 - u) : 0;
   const onRamp = clamp01((y - (lip - RAMP_FOOT)) / KICKER.ramp) ** 2;
   const ramp = y <= lip ? onRamp : 1 - u;
-  const grab = bump(lip + air * 0.2, lip + air * 0.8, y);
+  const turn = Math.min(1, smootherstep(u));
+
+  const grab = bump(lip + air * TRICK.grab.from, lip + air * TRICK.grab.to, y);
 
   return {
     airborne,
-    arms: TRICK.arms * grab,
     crouch:
       TRICK.load * bump(trickStart(kicker), lip - RAMP_TOP, y) -
       TRICK.pop *
         bump(lip - RAMP_TOP - KICKER.approach / 2, lip + air * 0.3, y) +
-      TRICK.grab * grab +
       TRICK.land * bump(land - air * 0.1, trickEnd(kicker), y),
+    flip: TURN * trick.flips * turn,
+    grab,
+    kind: trick.grab,
     lift: TRICK.rampLift * ramp + TRICK.lift * airborne,
-    spin: TURN * Math.min(1, smootherstep(u)),
+    spin: TURN * trick.spins * turn,
+    tuck: trick.flips > 0 ? bump(lip, land, y) : 0,
   };
+};
+
+export const trickOn = (kickers: ReadonlyArray<Kicker>, y: number): Trick => {
+  const kicker = kickers.find(
+    (candidate) => y > trickStart(candidate) && y < trickEnd(candidate)
+  );
+
+  return kicker === undefined ? NO_TRICK : trickAt(kicker, y);
 };
 
 const straights = (course: Course): ReadonlyArray<Range> => {
@@ -120,31 +152,44 @@ const straights = (course: Course): ReadonlyArray<Range> => {
   }));
 };
 
-export const placeKicker = (
+const spread = (count: number, wanted: number, index: number): boolean =>
+  count <= wanted ||
+  Array.from({ length: wanted }, (_, pick) =>
+    Math.round((pick * (count - 1)) / Math.max(1, wanted - 1))
+  ).includes(index);
+
+export const placeKickers = (
   course: Course,
   range: Range
-): Kicker | undefined => {
+): ReadonlyArray<Kicker> => {
   const earliest = range.start + KICKER.lead;
 
-  const lips = straights(course).flatMap((straight) => {
-    const start = Math.max(straight.start, earliest + KICKER.approach);
-    const air = Math.min(KICKER.maxAir, straight.end - start - RAMP_FOOT);
-    const lip = start + RAMP_FOOT;
+  return straights(course)
+    .flatMap((straight) => {
+      const start = Math.max(straight.start, earliest + KICKER.approach);
+      const air = Math.min(KICKER.maxAir, straight.end - start - RAMP_FOOT);
+      const lip = start + RAMP_FOOT;
 
-    return air >= KICKER.minAir && lip + air + KICKER.land <= range.end
-      ? [{ air, lip }]
-      : [];
-  });
+      return air >= KICKER.minAir && lip + air + KICKER.land <= range.end
+        ? [{ air, lip }]
+        : [];
+    })
+    .filter((_, index, all) => spread(all.length, TRICKS.length, index))
+    .flatMap(({ air, lip }, index) => {
+      const trick = TRICKS[index];
 
-  const first = lips[0];
-
-  return first === undefined
-    ? undefined
-    : {
-        ...first,
-        heading: headingAt(course, first.lip),
-        x: xAt(course, first.lip),
-      };
+      return trick === undefined
+        ? []
+        : [
+            {
+              air,
+              heading: headingAt(course, lip),
+              lip,
+              trick,
+              x: xAt(course, lip),
+            },
+          ];
+    });
 };
 
 export const kickerCenter = (kicker: Kicker): Point => ({
@@ -247,7 +292,7 @@ const touches = (item: Scenery, rect: Rect, pad: number): boolean =>
 export const sceneryFits = (
   course: Course,
   blocked: ReadonlyArray<Rect>,
-  kicker: Kicker | undefined,
+  kickers: ReadonlyArray<Kicker>,
   item: Scenery
 ): boolean =>
   item.x - item.size >= SCENERY.edge &&
@@ -255,12 +300,14 @@ export const sceneryFits = (
   lineDistance(course, item, item.size + SCENERY.clearance) >=
     item.size + SCENERY.clearance &&
   blocked.every((rect) => !touches(item, rect, SCENERY.margin + item.height)) &&
-  (kicker === undefined ||
-    Math.hypot(
-      item.x - kickerCenter(kicker).x,
-      item.y - kickerCenter(kicker).y
-    ) >=
-      item.size + SCENERY.kicker);
+  kickers.every(
+    (kicker) =>
+      Math.hypot(
+        item.x - kickerCenter(kicker).x,
+        item.y - kickerCenter(kicker).y
+      ) >=
+      item.size + SCENERY.kicker
+  );
 
 const LINE_REACH = 280;
 
@@ -276,20 +323,23 @@ type Room = Readonly<{
 const measureRoom = (
   course: Course,
   blocked: ReadonlyArray<Rect>,
-  kicker: Kicker | undefined,
+  kickers: ReadonlyArray<Kicker>,
   point: Point
 ): Room => {
-  const center = kicker === undefined ? undefined : kickerCenter(kicker);
+  const centers = kickers.map(kickerCenter);
 
   return {
     edge: Math.min(
       point.x - SCENERY.edge,
       course.width - SCENERY.edge - point.x
     ),
-    kicker:
-      center === undefined
-        ? Number.POSITIVE_INFINITY
-        : Math.hypot(point.x - center.x, point.y - center.y) - SCENERY.kicker,
+    kicker: Math.min(
+      Number.POSITIVE_INFINITY,
+      ...centers.map(
+        (center) =>
+          Math.hypot(point.x - center.x, point.y - center.y) - SCENERY.kicker
+      )
+    ),
     line: lineDistance(course, point, LINE_REACH) - SCENERY.clearance,
     panel: Math.min(
       Number.POSITIVE_INFINITY,
@@ -318,7 +368,7 @@ export const placeScenery = (
   course: Course,
   blocked: ReadonlyArray<Rect>,
   span: Range,
-  kicker: Kicker | undefined
+  kickers: ReadonlyArray<Kicker>
 ): ReadonlyArray<Scenery> => {
   const cols = Math.floor(course.width / SCENERY.spacing);
   const firstRow = Math.ceil(span.start / SCENERY.spacing);
@@ -352,7 +402,7 @@ export const placeScenery = (
               ? "tree"
               : "rock";
 
-        const room = measureRoom(course, blocked, kicker, point);
+        const room = measureRoom(course, blocked, kickers, point);
 
         const kind = KINDS.slice(KINDS.indexOf(wanted)).find(
           (candidate) => roomFor(room, candidate) >= SCENERY[candidate].min
@@ -377,7 +427,7 @@ export const placeScenery = (
           y: point.y,
         };
 
-        return sceneryFits(course, blocked, kicker, item) ? [item] : [];
+        return sceneryFits(course, blocked, kickers, item) ? [item] : [];
       })
     )
     .flat()

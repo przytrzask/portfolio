@@ -25,10 +25,10 @@ import {
   airRange,
   dropCorridor,
   type Kicker,
-  placeKicker,
+  placeKickers,
   placeScenery,
   type Rect,
-  trickAt,
+  trickOn,
 } from "./features.ts";
 import { placeBackdrop } from "./horizon.ts";
 import {
@@ -136,7 +136,7 @@ type Place = Readonly<{
 }>;
 
 type Stage = Place &
-  Readonly<{ from: Box; to: Start; kicker: Kicker | undefined }>;
+  Readonly<{ from: Box; to: Start; kickers: ReadonlyArray<Kicker> }>;
 
 const SHADOW_TEXT = [
   " ░▒░ ",
@@ -159,6 +159,8 @@ const onScreen = (place: Place, scrollY: number): Start => {
 
   return {
     heading: rider.heading,
+    plant: rider.plant,
+    turn: rider.turn,
     x: place.left + rider.x,
     y: rider.y + place.top - scrollY,
   };
@@ -171,7 +173,7 @@ class SkiRider extends HTMLElement {
 
   readonly #trackPaths = [svgElement("path"), svgElement("path")];
 
-  readonly #gap = svgElement("rect");
+  readonly #gaps = svgElement("g");
 
   readonly #shadow = document.createElement("pre");
 
@@ -284,10 +286,8 @@ class SkiRider extends HTMLElement {
     open.setAttribute("fill", "white");
     open.setAttribute("width", "100%");
     open.setAttribute("height", "100%");
-    this.#gap.setAttribute("fill", "black");
-    this.#gap.setAttribute("width", "100%");
-    this.#gap.setAttribute("height", "0");
-    mask.append(open, this.#gap);
+    this.#gaps.setAttribute("fill", "black");
+    mask.append(open, this.#gaps);
     this.#tracks.append(mask);
     this.#tracks.classList.add("tracks");
     this.#tracks.setAttribute("aria-hidden", "true");
@@ -426,13 +426,19 @@ class SkiRider extends HTMLElement {
       viewport,
     };
 
-    const kicker = placeKicker(course, range);
-    const gap = kicker === undefined ? undefined : airRange(kicker);
+    const kickers = placeKickers(course, range);
 
-    this.#gap.setAttribute("y", String(gap?.start ?? 0));
-    this.#gap.setAttribute(
-      "height",
-      String(gap === undefined ? 0 : gap.end - gap.start)
+    this.#gaps.replaceChildren(
+      ...kickers.map((kicker) => {
+        const gap = airRange(kicker);
+        const rect = svgElement("rect");
+
+        rect.setAttribute("width", "100%");
+        rect.setAttribute("y", String(gap.start));
+        rect.setAttribute("height", String(gap.end - gap.start));
+
+        return rect;
+      })
     );
 
     const from = measureHero(page, viewport);
@@ -444,18 +450,18 @@ class SkiRider extends HTMLElement {
     );
 
     this.#terrain?.place(
-      kicker,
+      kickers,
       placeScenery(
         course,
         [...measurePanels(page, pageTop, pageBox.left), corridor],
         { end: height, start: 0 },
-        kicker
+        kickers
       ),
       placeBackdrop(width, viewport.height / 2 - pageTop),
       range.start
     );
 
-    this.#stage = { ...place, from, kicker, to };
+    this.#stage = { ...place, from, kickers, to };
     this.#draw();
     this.#internals.states.add(RUNNING_STATE);
   }
@@ -490,23 +496,15 @@ class SkiRider extends HTMLElement {
     if (!inDropIn(scrollY, stage.viewport)) {
       const rider = onScreen(stage, scrollY);
 
-      const trick =
-        stage.kicker === undefined
-          ? undefined
-          : trickAt(
-              stage.kicker,
-              riderY(scrollY, stage.viewport.height, stage.top)
-            );
+      const trick = trickOn(
+        stage.kickers,
+        riderY(scrollY, stage.viewport.height, stage.top)
+      );
 
       const frame = runFrame(rider, trick);
 
       skier.draw({ ...frame, viewport: stage.viewport });
-      this.#drawShadow(
-        rider,
-        frame.yaw,
-        trick?.lift ?? 0,
-        trick?.airborne ?? 0
-      );
+      this.#drawShadow(rider, frame.yaw, trick.lift, trick.airborne);
 
       return;
     }

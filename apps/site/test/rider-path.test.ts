@@ -11,6 +11,8 @@ import {
   LANE,
   MAX_TANGENT,
   pathD,
+  PLANT,
+  plantAt,
   RIDER_SCREEN_Y,
   riderAt,
   riderRange,
@@ -18,6 +20,7 @@ import {
   runStart,
   samplePath,
   type Side,
+  turnAt,
   xAt,
   type Zone,
 } from "../src/rider/path.ts";
@@ -437,5 +440,61 @@ describe("keyframes", () => {
     );
 
     expect(drift).toBeGreaterThan(0.01);
+  });
+});
+
+describe("turnAt and plantAt", () => {
+  const at = course.chain((subject) =>
+    fc.record({
+      course: fc.constant(subject),
+      y: fc.double({
+        max: span(subject).to,
+        min: span(subject).from,
+        noNaN: true,
+      }),
+    })
+  );
+
+  test("the rider is told about its own turn and pole plant", () => {
+    fc.assert(
+      fc.property(at, ({ course: subject, y }) => {
+        const rider = riderAt(subject, y, 0, 0);
+
+        expect(rider.turn).toBe(turnAt(subject, rider.y));
+        expect(rider.plant).toBe(plantAt(subject, rider.y));
+      })
+    );
+  });
+
+  test("plants a pole only where the carve switches direction, on the new turn's inside", () => {
+    fc.assert(
+      fc.property(at, ({ course: subject, y }) => {
+        const plant = plantAt(subject, y);
+        const before = turnAt(subject, y - PLANT.span);
+        const after = turnAt(subject, y + PLANT.span);
+
+        expect(Math.abs(plant)).toBeLessThanOrEqual(1);
+
+        if (plant !== 0) {
+          expect(before * after).toBeLessThan(0);
+          expect(Math.sign(plant)).toBe(Math.sign(after));
+        }
+      })
+    );
+  });
+
+  test("plants at every switch of a long carve", () => {
+    const subject: Course = {
+      width: 1440,
+      zones: [{ bottom: 4000, side: "left", top: 0 }],
+    };
+
+    const switches = [1, 2, 3].map((index) => CARVE_PERIOD * Math.PI * index);
+
+    for (const y of switches) {
+      expect(Math.abs(plantAt(subject, y))).toBeCloseTo(1, 6);
+    }
+
+    expect(plantAt(subject, CARVE_PERIOD * Math.PI * 1.5)).toBe(0);
   });
 });
