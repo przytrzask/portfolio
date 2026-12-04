@@ -5,7 +5,10 @@ import {
   type Box,
   CARVE_CROUCH,
   dropDistance,
+  DROP_FLIP,
+  dropFlip,
   dropIn,
+  dropTuck,
   easeGaze,
   GAZE,
   type Gaze,
@@ -301,6 +304,58 @@ const unit = fc
   .map((value) => value + 0);
 
 const gaze = fc.record({ x: unit, y: unit });
+
+describe("frontflip drop", () => {
+  const progress = fc.double({ max: 1, min: 0, noNaN: true });
+
+  test("is upright at both ends, so the hero picture and the run's first frame stay exact", () => {
+    expect(dropFlip(0)).toBe(0);
+    expect(dropFlip(1)).toBe(0);
+    expect(dropTuck(0)).toBe(0);
+    expect(dropTuck(1)).toBe(0);
+    expect(dropFlip(DROP_FLIP.from)).toBe(0);
+    expect(dropFlip(DROP_FLIP.to)).toBe(0);
+  });
+
+  test("turns forward only, one whole turn over the flip window", () => {
+    fc.assert(
+      fc.property(progress, progress, (a, b) => {
+        const [early, late] = a <= b ? [a, b] : [b, a];
+
+        if (late < DROP_FLIP.to) {
+          expect(dropFlip(late)).toBeLessThanOrEqual(dropFlip(early));
+        }
+
+        expect(dropFlip(a)).toBeLessThanOrEqual(0);
+        expect(dropFlip(a)).toBeGreaterThanOrEqual(-Math.PI * 2);
+      })
+    );
+    expect(dropFlip(DROP_FLIP.to - 1e-9)).toBeCloseTo(-Math.PI * 2, 6);
+  });
+
+  test("tucks during the flip and opens up again", () => {
+    fc.assert(
+      fc.property(progress, (t) => {
+        expect(dropTuck(t)).toBeGreaterThanOrEqual(0);
+        expect(dropTuck(t)).toBeLessThanOrEqual(1);
+        expect(dropTuck(t) > 0).toBe(t > DROP_FLIP.from && t < DROP_FLIP.to);
+      })
+    );
+    expect(dropTuck((DROP_FLIP.from + DROP_FLIP.to) / 2)).toBeCloseTo(1, 9);
+  });
+
+  test("flips the drop-in frame while the skier drops", () => {
+    fc.assert(
+      fc.property(stage, scrolls, (subject, ys) => {
+        for (const y of ys) {
+          const frame = at(y, subject);
+
+          expect(frame.flip).toBe(dropFlip(frame.t));
+        }
+      })
+    );
+  });
+});
 
 describe("gaze", () => {
   test("maps the pointer to -1…1 on each axis, 0 over the skier", () => {
