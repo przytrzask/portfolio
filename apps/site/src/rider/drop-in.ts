@@ -248,6 +248,27 @@ export const runFrame = (rider: Start, trick: Trick = NO_TRICK): DropIn => {
   };
 };
 
+export const DROP_FLIP = { from: 0.12, to: 0.88 } as const;
+
+const FULL_TURN = Math.PI * 2;
+
+const window01 = (t: number): number =>
+  clamp01((t - DROP_FLIP.from) / (DROP_FLIP.to - DROP_FLIP.from));
+
+export const dropFlip = (t: number): number => {
+  const u = window01(t);
+
+  return u <= 0 || u >= 1
+    ? 0
+    : -FULL_TURN * u * u * u * (u * (u * 6 - 15) + 10);
+};
+
+export const dropTuck = (t: number): number => {
+  const u = window01(t);
+
+  return u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2;
+};
+
 export const dropIn = (
   scrollY: number,
   viewport: Viewport,
@@ -265,8 +286,8 @@ export const dropIn = (
       y: lerp(from.y, to.y, t),
     },
     camera: t,
-    flip: 0,
-    pose: lerpPose(HERO_POSE, end.pose, t),
+    flip: dropFlip(t),
+    pose: lerpPose(lerpPose(HERO_POSE, end.pose, t), TUCK_POSE, dropTuck(t)),
     roll: end.roll * t,
     t,
     tilt: 0,
