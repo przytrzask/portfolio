@@ -13,9 +13,10 @@ export const KICKER = {
   land: 80,
   lead: 20,
   maxAir: 240,
-  minAir: 140,
+  minAir: 110,
   ramp: 84,
-  straight: 0.7,
+  shift: 0.07,
+  straight: 0.6,
   table: 12,
   width: 92,
 } as const;
@@ -152,8 +153,9 @@ export const placeKickers = (
 
   return crossings(course)
     .flatMap((crossing) => {
-      const middle = (crossing.start + crossing.end) / 2;
-      const straight = (crossing.end - crossing.start) * KICKER.straight;
+      const span = crossing.end - crossing.start;
+      const middle = (crossing.start + crossing.end) / 2 + span * KICKER.shift;
+      const straight = span * KICKER.straight;
 
       const centre = (foot: number) => {
         const air = Math.min(KICKER.maxAir, straight - foot);

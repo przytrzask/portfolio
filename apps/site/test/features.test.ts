@@ -110,7 +110,7 @@ describe("placeKickers", () => {
     );
   });
 
-  test("centres the ramp and the air on the crossing", () => {
+  test("sets the ramp and the air a little past the crossing's middle, out in the gap", () => {
     fc.assert(
       fc.property(placed, ({ course: subject, range }) => {
         for (const found of placeKickers(subject, range)) {
@@ -119,13 +119,15 @@ describe("placeKickers", () => {
               found.lip > candidate.start && found.lip < candidate.end
           );
 
+          const span = (crossing?.end ?? 0) - (crossing?.start ?? 0);
           const before = found.lip - rampFoot(found) - (crossing?.start ?? 0);
           const after = (crossing?.end ?? 0) - (found.lip + found.air);
 
           expect(crossing).toBeDefined();
-          expect(Math.abs(before - after)).toBeLessThanOrEqual(
-            ((crossing?.end ?? 0) - (crossing?.start ?? 0)) * 0.05
-          );
+          expect(before - after).toBeGreaterThan(0);
+          expect(
+            Math.abs(before - after - 2 * span * KICKER.shift)
+          ).toBeLessThanOrEqual(span * 0.05);
         }
       })
     );
