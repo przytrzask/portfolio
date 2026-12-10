@@ -62,6 +62,7 @@ describe("portfolio.json", () => {
       "business-insurance",
       "ai-sdlc-rollout",
       "suunto-coach",
+      "tape-deck",
       "ticket-to-merge",
       "future-design",
     ]);
@@ -96,6 +97,7 @@ describe("case studies", () => {
       "business-insurance",
       "future-design",
       "suunto-coach",
+      "tape-deck",
       "ticket-to-merge",
     ]);
 

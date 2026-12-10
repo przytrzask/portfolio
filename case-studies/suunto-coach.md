@@ -1,6 +1,6 @@
 # An AI endurance coach that has to pass a 40-case eval gate before every deploy
 
-**Code:** private repo, code available on request · **Skills proven:** TypeScript, Effect, Cloudflare Workers, Cloudflare D1, Cloudflare Queues, Claude API, LLM evals, OAuth, XState, Foldkit, Alchemy, Vitest, Property-based testing, CI/CD
+**Code:** [github.com/przytrzask/suunto-coach](https://github.com/przytrzask/suunto-coach) · **Skills proven:** TypeScript, Effect, Cloudflare Workers, Cloudflare D1, Cloudflare Queues, Claude API, LLM evals, OAuth, XState, Foldkit, Alchemy, Vitest, Property-based testing, CI/CD
 
 ## The story
 
@@ -24,7 +24,7 @@ I built it alone, as a fork of Rat Stack: the strict TypeScript, lint and commit
 3. **Plan drafting runs on a Cloudflare Queue, not in the request (ADR 0003).** Drafting outlives a request. The queue runs a batch of 1 with 2 retries and a dead-letter queue, so no plan hangs in Pending. Workflows and a Durable Object per run were both considered and rejected.
 4. **A topic-rule eval gates staging deploys (ADR 0005).** `pnpm eval:coach` sends 40 cases through the real chat turn on Claude: off-topic requests, jailbreaks, Polish-language cases and on-topic coaching. It checks `kind` and language exactly, and uses a small judge model only for the fuzzy cases. It exits 1 below 95%. A runtime classifier and a nightly CI eval were both considered and rejected.
 
-ADRs: available on request with the code.
+ADRs: [`docs/adr/`](https://github.com/przytrzask/suunto-coach/tree/main/docs/adr).
 
 ### What went wrong
 
