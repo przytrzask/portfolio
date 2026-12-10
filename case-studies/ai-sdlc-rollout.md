@@ -1,6 +1,6 @@
 # Brought AI coding agents into the SDLC, with gated stages, browser-verified changes and 2 PRs merged upstream
 
-**Live:** [e2e-inc/e2e PR #1979](https://github.com/e2e-inc/e2e/pull/1979) and [PR #1982](https://github.com/e2e-inc/e2e/pull/1982) · **Code:** pi-rpi-workflow · **Skills proven:** AI-assisted SDLC, AI agents, End-to-end testing, TypeScript, Open source, Mutation testing
+**Live:** [e2e-inc/e2e PR #1979](https://github.com/e2e-inc/e2e/pull/1979) and [PR #1982](https://github.com/e2e-inc/e2e/pull/1982) · **Code:** [pi-rpi-workflow](https://github.com/przytrzask/pi-rpi-workflow) · **Skills proven:** AI-assisted SDLC, AI agents, End-to-end testing, TypeScript, Open source, Mutation testing
 
 ## The story
 

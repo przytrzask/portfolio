@@ -1,32 +1,53 @@
 {
   "_about": "Master record for your job search. Lives in your portfolio repo next to brag/ and case-studies/. GitHub, your resume and LinkedIn are built from this file and checked against it with scripts/sync_check.py. Keep it public-safe: no client names under NDA, no private links.",
   "profile": {
-    "name": "[ask: your full name as it appears on your resume]",
+    "name": "Tomasz Trzaskoma",
     "headline": "product engineer. I ship full stack features end to end and build the AI tooling that helps teams ship them.",
     "target_role": "Product engineer",
     "onet_code": "15-1252.00",
-    "summary": "[ask: two or three sentences in your own words: what you build, for whom, and your strongest proof]",
-    "location": "[ask: city and country, or Remote]",
-    "email": "[ask: public contact email]"
+    "summary": "Product engineer with 5+ years shipping React, TypeScript and Node.js products end to end. I build the AI tooling that helps whole teams ship: agent skills, merge gates, LLM evals and E2E agents that verify every change before merge.",
+    "location": "Gdańsk, Poland (remote, CET)",
+    "email": "przytrzask@gmail.com"
   },
   "links": {
     "site": "https://trzasq.me",
     "github": "https://github.com/przytrzask",
-    "linkedin": "[ask: LinkedIn profile URL]"
+    "linkedin": "https://www.linkedin.com/in/trzasq"
   },
   "experience": [
     {
-      "title": "[ask: job title]",
+      "title": "Senior Software Engineer",
       "org": "Housecall Pro",
-      "start": "[ask: YYYY-MM]",
-      "end": "[ask: YYYY-MM or present]",
+      "start": "2025-11",
+      "end": "present",
       "highlights": []
     },
     {
-      "title": "[ask: job title]",
-      "org": "[ask: how to name the contract engagement, e.g. Proxify (contract)]",
-      "start": "[ask: YYYY-MM]",
-      "end": "[ask: YYYY-MM or present]",
+      "title": "Freelance Full Stack Developer",
+      "org": "Proxify",
+      "start": "2024-05",
+      "end": "present",
+      "highlights": []
+    },
+    {
+      "title": "Software Engineer, Engagement",
+      "org": "Brainly",
+      "start": "2021-11",
+      "end": "2025-09",
+      "highlights": []
+    },
+    {
+      "title": "Front-end Developer",
+      "org": "Speednet",
+      "start": "2017-12",
+      "end": "2021-11",
+      "highlights": []
+    },
+    {
+      "title": "Front-end Developer",
+      "org": "IBSO",
+      "start": "2016-10",
+      "end": "2017-10",
       "highlights": []
     }
   ],
@@ -41,7 +62,11 @@
         "Partner API integration",
         "Usage-based pricing",
         "Full stack product engineering",
-        "[ask: languages and frameworks you used]"
+        "React",
+        "TypeScript",
+        "PostgreSQL",
+        "Datadog",
+        "Sentry"
       ],
       "evidence": ["launched in about 3 months"],
       "case_study": "case-studies/business-insurance.md",
@@ -54,7 +79,7 @@
       "name": "ai-sdlc-rollout",
       "one_liner": "Brought AI coding agents into the SDLC with gated stages and browser-verified changes, and merged two PRs into the e2e testing framework",
       "url": "https://trzasq.me/work/ai-sdlc-rollout",
-      "repo": "[ask: pi-rpi-workflow repo URL, once its README is scrubbed of employer-internal URLs]",
+      "repo": "https://github.com/przytrzask/pi-rpi-workflow",
       "depth": 3,
       "skills": [
         "AI-assisted SDLC",
@@ -79,7 +104,7 @@
       "name": "suunto-coach",
       "one_liner": "An AI endurance coach, deployed on Cloudflare, that reads your Suunto training history and must pass a 40-case eval gate before every deploy",
       "url": "https://trzasq.me/work/suunto-coach",
-      "repo": "[ask: public repo URL once suunto-coach is published; until then the page says code available on request]",
+      "repo": "https://github.com/przytrzask/suunto-coach",
       "depth": 3,
       "skills": [
         "TypeScript",
@@ -108,6 +133,33 @@
       "proof": {
         "value": "40/40",
         "label": "eval cases passed (95% gate)"
+      }
+    },
+    {
+      "name": "tape-deck",
+      "one_liner": "A live VHS effects rack for holiday films, driven from the browser or by an agent over MCP, with frame-exact export",
+      "url": "https://trzasq.me/work/tape-deck",
+      "repo": "https://github.com/przytrzask/tape-deck",
+      "depth": 3,
+      "skills": [
+        "TypeScript",
+        "Effect",
+        "WebGL2",
+        "Model Context Protocol (MCP)",
+        "AI agents",
+        "ffmpeg",
+        "E2E testing",
+        "CI/CD"
+      ],
+      "evidence": [
+        "README with editor screenshot and frames from an agent-made film",
+        "89 test files, pixel goldens for the engine",
+        "CI with ffmpeg"
+      ],
+      "case_study": "case-studies/tape-deck.md",
+      "proof": {
+        "value": "10",
+        "label": "clips cut into a film by an agent over MCP"
       }
     },
     {
