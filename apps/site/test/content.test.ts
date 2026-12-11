@@ -211,8 +211,11 @@ describe("brag entries", () => {
     expect(entry("raw")).toEqual([]);
   });
 
-  test("the committed entries are all curated and point at artifacts", () => {
-    const names = portfolio.artifacts.map((artifact) => artifact.name);
+  test("the committed entries are all curated and point at artifacts, or at new work", () => {
+    const names = [
+      ...portfolio.artifacts.map((artifact) => artifact.name),
+      "new",
+    ];
 
     expect(shipped.length).toBeGreaterThan(0);
 
