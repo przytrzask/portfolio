@@ -1,22 +1,20 @@
 import {
-  type BufferGeometry,
+  BufferGeometry,
   CanvasTexture,
   Color,
   ConeGeometry,
   CylinderGeometry,
-  ExtrudeGeometry,
   Float32BufferAttribute,
   Group,
-  IcosahedronGeometry,
   Mesh,
   PerspectiveCamera,
+  Quaternion,
   Scene,
   ShaderMaterial,
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
-  Shape,
   Vector3,
   WebGLRenderer,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import type { Viewport } from "./drop-in.ts";
 import {
@@ -29,12 +27,14 @@ import {
   TERRAIN_CAMERA,
 } from "./features.ts";
 import { type Backdrop, terrainPose } from "./horizon.ts";
+import { ATLAS, terrainFragment, terrainVertex } from "./terrain-shader.ts";
 
 export type TerrainView = Readonly<{
   viewport: Viewport;
   x: number;
   z: number;
   tilt: number;
+  rider: Readonly<{ x: number; y: number; wake: number }>;
 }>;
 
 export type Terrain3D = Readonly<{
@@ -46,12 +46,12 @@ export type Terrain3D = Readonly<{
     growUntil: number
   ) => void;
   draw: (view: TerrainView) => void;
+  breeze: (elapsed: number, drawPending: boolean) => void;
   dispose: () => void;
 }>;
 
 const SKIN = {
-  cell: { height: 11, width: 7 },
-  glyphs: ".:-=+*#%@",
+  cell: { height: 7, width: 4.5 },
   sun: [-1, 0.75, -0.55],
 } as const;
 
@@ -90,15 +90,11 @@ const MAX_PIXEL_RATIO = 2;
 
 const ATLAS_CELL = { height: 64, width: 40 } as const;
 
-const ROCK_JITTER = 0.35;
-
-const PEAK_JITTER = 0.18;
-
 const glyphAtlas = (): CanvasTexture => {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
 
-  canvas.width = ATLAS_CELL.width * SKIN.glyphs.length;
+  canvas.width = ATLAS_CELL.width * ATLAS.length;
   canvas.height = ATLAS_CELL.height;
 
   if (context !== null) {
@@ -108,7 +104,7 @@ const glyphAtlas = (): CanvasTexture => {
     context.font = `600 ${ATLAS_CELL.height * 0.8}px ui-monospace, monospace`;
     context.textAlign = "center";
     context.textBaseline = "middle";
-    SKIN.glyphs.split("").forEach((glyph, index) => {
+    ATLAS.split("").forEach((glyph, index) => {
       context.fillText(
         glyph,
         ATLAS_CELL.width * (index + 0.5),
@@ -126,34 +122,20 @@ const glyphAtlas = (): CanvasTexture => {
 
 const skinMaterial = (
   atlas: CanvasTexture,
+  weather: Readonly<{ wind: { value: number }; rider: { value: Vector3 } }>,
   palette: Palette,
   glyph = 1,
   snow: Palette = SNOW
 ): ShaderMaterial =>
   new ShaderMaterial({
-    fragmentShader: `
-      uniform sampler2D atlas; uniform float count; uniform vec2 cell; uniform float wobble;
-      uniform vec3 sun; uniform vec3 ink; uniform vec3 paper; uniform vec3 shade;
-      uniform vec3 snowInk; uniform vec3 snowPaper; uniform vec3 snowShade;
-      varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
-      void main() {
-        vec3 n = normalize(vNormal);
-        float light = clamp(0.1 + 0.9 * max(dot(n, sun), 0.0), 0.0, 1.0);
-        vec3 a = abs(n);
-        vec2 p = a.y > a.x && a.y > a.z ? vWorld.xz : (a.x > a.z ? vWorld.zy : vWorld.xy);
-        vec2 f = fract(p / cell);
-        float index = floor(clamp(1.0 - light, 0.0, 0.999) * count);
-        float glyph = texture2D(atlas, vec2((index + f.x) / count, 1.0 - f.y)).r;
-        float jag = wobble * sin(vWorld.x * 0.35) * sin(vWorld.z * 0.29);
-        float snow = step(vCap, vWorld.y + jag);
-        vec3 tone = mix(mix(paper, shade, 1.0 - light), ink, glyph);
-        vec3 cap = mix(mix(snowPaper, snowShade, 1.0 - light), snowInk, glyph);
-        gl_FragColor = vec4(mix(tone, cap, snow), 1.0);
-      }`,
+    fragmentShader: terrainFragment,
     uniforms: {
       atlas: { value: atlas },
       cell: { value: [SKIN.cell.width * glyph, SKIN.cell.height * glyph] },
-      count: { value: SKIN.glyphs.length },
+      distant: { value: palette === DRAFT },
+      needles: { value: palette === PINE },
+      powder: { value: palette === SNOW },
+      ...weather,
       ink: { value: new Color(palette.ink) },
       paper: { value: new Color(palette.paper) },
       shade: { value: new Color(palette.shade) },
@@ -163,95 +145,126 @@ const skinMaterial = (
       wobble: { value: CAP.wobble * glyph },
       sun: { value: new Vector3(...SKIN.sun).normalize() },
     },
-    vertexShader: `
-      attribute float capLine;
-      varying vec3 vWorld; varying vec3 vNormal; varying float vCap;
-      void main() {
-        vCap = capLine;
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorld = world.xyz;
-        vNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }`,
+    vertexShader: terrainVertex,
   });
 
-const kickerGeometry = (): BufferGeometry => {
-  // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- three.js calls its 2D outline class Shape
-  const profile = new Shape();
-  const length = KICKER.ramp + KICKER.table;
+const facets = (points: number[], faces: number[]): BufferGeometry => {
+  const mesh = new BufferGeometry();
 
-  profile.moveTo(0, 0);
-  profile.quadraticCurveTo(
-    KICKER.ramp * 0.7,
-    KICKER.height * 0.05,
-    KICKER.ramp,
-    KICKER.height
-  );
-  profile.lineTo(length, KICKER.height);
-  profile.lineTo(length, 0);
-  profile.lineTo(0, 0);
+  mesh.setAttribute("position", new Float32BufferAttribute(points, 3));
+  mesh.setIndex(faces);
 
-  const geometry = new ExtrudeGeometry(profile, {
-    bevelEnabled: false,
-    curveSegments: 10,
-    depth: KICKER.width,
-  });
-
-  geometry.translate(-length, 0, -KICKER.width / 2);
-  geometry.rotateY(-Math.PI / 2);
-
-  return geometry;
-};
-
-const jitter = (
-  geometry: BufferGeometry,
-  seed: number,
-  amount: number,
-  keepBase: boolean
-): BufferGeometry => {
-  const flat = geometry.index === null ? geometry : geometry.toNonIndexed();
-  const position = flat.getAttribute("position");
-
-  for (let index = 0; index < position.count; index += 1) {
-    const x = position.getX(index);
-    const y = position.getY(index);
-    const z = position.getZ(index);
-
-    const key =
-      Math.round(x * 1000) * 31 +
-      Math.round(y * 1000) * 17 +
-      Math.round(z * 1000);
-
-    const push = 1 + (random(seed ^ key) - 0.5) * 2 * amount;
-    const lift = keepBase && y <= 0 ? 1 : push;
-
-    position.setXYZ(index, x * push, y * lift, z * push);
-  }
+  const flat = mesh.toNonIndexed();
 
   flat.computeVertexNormals();
 
   return flat;
 };
 
-const ROCK_CLUSTER = 3;
+const kickerGeometry = (): BufferGeometry => {
+  const points: number[] = [];
+  const faces: number[] = [];
+  const rampSteps = 10;
+  const across = 12;
+
+  for (let row = 0; row <= rampSteps + 1; row += 1) {
+    const t = Math.min(row / rampSteps, 1);
+    const z = row > rampSteps ? 0 : (t - 1) * KICKER.ramp - KICKER.table;
+
+    for (let column = 0; column <= across; column += 1) {
+      const u = (2 * column) / across - 1;
+      const edge = Math.max(0, Math.abs(u) * 2 - 1);
+      const drift = (random(row * 71 + column) - 0.5) * edge;
+      const x = u * KICKER.width * (0.49 - 0.025 * t + drift * 0.02);
+      const y = KICKER.height * t ** 2 * (1 - edge ** 2) * (1 + drift * 0.14);
+      const here = points.length / 3;
+      const previous = here - across - 1;
+
+      points.push(x, y, z);
+
+      if (row > 0 && column > 0) {
+        faces.push(previous - 1, here - 1, here, previous - 1, here, previous);
+      }
+    }
+  }
+
+  const lip = points.length / 3 - across - 1;
+  const foot = points.length / 3;
+
+  points.push(0, 0, 0);
+
+  for (let i = 0; i < across; i += 1) {
+    faces.push(foot, lip + i + 1, lip + i);
+  }
+
+  return facets(points, faces);
+};
+
+const outcrop = (
+  sides: number,
+  levels: number,
+  summit: Vector3,
+  vertex: (row: number, side: number, angle: number) => Vector3
+): BufferGeometry => {
+  const points: number[] = [];
+  const faces: number[] = [];
+  const top = levels * sides;
+
+  for (let row = 0; row < levels; row += 1) {
+    for (let side = 0; side < sides; side += 1) {
+      const point = vertex(row, side, (side * 2 * Math.PI) / sides);
+      const start = row * sides + side;
+      const next = row * sides + ((side + 1) % sides);
+
+      points.push(point.x, point.y, point.z);
+
+      if (row === levels - 1) {
+        faces.push(start, top, next);
+      } else {
+        faces.push(
+          start,
+          start + sides,
+          next + sides,
+          start,
+          next + sides,
+          next
+        );
+      }
+    }
+  }
+
+  points.push(summit.x, summit.y, summit.z);
+
+  return facets(points, faces);
+};
+
+const STRATA = [
+  [0, 0.87],
+  [0.31, 1],
+  [0.63, 0.93],
+  [0.86, 0.72],
+  [0.96, 0.49],
+] as const;
 
 const rocks = (item: Scenery): ReadonlyArray<BufferGeometry> =>
   Array.from(
-    { length: 1 + Math.floor(random(item.seed ^ 3) * ROCK_CLUSTER) },
+    { length: 4 + Math.floor(random(item.seed ^ 3) * 3) },
     (_, index) => {
       const seed = item.seed ^ (index * 97 + 1);
-      const scale = index === 0 ? 0.6 : 0.2 + random(seed) * 0.2;
-      const angle = random(seed ^ 5) * Math.PI * 2;
+
+      const scale =
+        index === 0 ? 0.65 : 0.43 - index * 0.06 + random(seed) * 0.04;
+
+      const angle = index * 2.4 + random(seed ^ 5) * 0.7;
 
       const reach =
-        index === 0 ? 0 : item.size * (1.1 + random(seed ^ 9) * 0.6);
+        index === 0 ? 0 : item.size * (0.95 - scale - random(seed ^ 9) * 0.09);
 
-      const geometry = rockGeometry({
-        ...item,
-        height: item.height * scale,
-        seed,
-        size: item.size * scale,
-      });
+      const geometry = rockGeometry(
+        item.size * scale,
+        (item.height * scale) / 0.65,
+        seed
+      );
 
       geometry.translate(Math.cos(angle) * reach, 0, Math.sin(angle) * reach);
 
@@ -259,22 +272,33 @@ const rocks = (item: Scenery): ReadonlyArray<BufferGeometry> =>
     }
   );
 
-const rockGeometry = (item: Scenery): BufferGeometry => {
-  const geometry = jitter(
-    new IcosahedronGeometry(1, 0),
-    item.seed,
-    ROCK_JITTER,
-    false
-  );
+const rockGeometry = (
+  radius: number,
+  height: number,
+  seed: number
+): BufferGeometry => {
+  const summit = new Vector3(radius * 0.13, height, 0);
 
-  geometry.scale(
-    item.size,
-    item.height,
-    item.size * (0.7 + random(item.seed) * 0.3)
-  );
-  geometry.translate(0, item.height * 0.45, 0);
+  const geometry = outcrop(11, STRATA.length, summit, (row, side, angle) => {
+    const [y, width] = STRATA[row] ?? STRATA[0];
 
-  return withCap(geometry, item.height * 1.45 * CAP.rock);
+    const reach =
+      radius *
+      width *
+      (0.72 +
+        0.3 * random(seed + side) +
+        0.08 * random(seed + side + row * 19));
+
+    const fracture = (random(seed + 41 * side + row) - 0.5) * 0.24;
+
+    return new Vector3(
+      Math.cos(angle) * reach + summit.x * y,
+      height * (y + Math.min(y, width, (1 - y) * 6) * fracture),
+      Math.sin(angle) * reach * 0.8
+    );
+  });
+
+  return withCap(geometry, height * CAP.rock);
 };
 
 const peak = (
@@ -283,15 +307,35 @@ const peak = (
   height: number,
   salt: number
 ): BufferGeometry => {
-  const sides = 5 + Math.floor(random(item.seed ^ salt) * 3);
-  const cone = new ConeGeometry(radius, height, sides, 2, true);
+  const seed = item.seed ^ salt;
+  const sides = 4 * (7 + Math.floor(random(seed) * 4));
+  const levels = 9;
 
-  cone.translate(0, height / 2, 0);
-
-  return withCap(
-    jitter(cone, item.seed ^ salt, PEAK_JITTER, true),
-    height * CAP.mountain
+  const summit = new Vector3(
+    radius * (random(seed ^ 31) - 0.5) * 0.36,
+    height,
+    radius * (random(seed ^ 23) - 0.5) * 0.36
   );
+
+  const geometry = outcrop(sides, levels, summit, (row, side, angle) => {
+    const t = row / levels;
+    const noise = random(seed + side * 97 + row * 137) - 0.5;
+    const ridge = Math.cos((side * Math.PI) / 2);
+
+    const gully =
+      0.74 + ridge * 0.14 + random(seed + side) * 0.08 + noise * 0.08;
+
+    const reach = radius * (1 - t) ** 1.16 * gully;
+    const bend = angle + t * (random(seed ^ 47) - 0.5) * 0.55 + noise * 0.08;
+
+    return new Vector3(
+      summit.x * t + Math.cos(bend) * reach,
+      height * (t + (row === 0 ? 0 : noise * 0.085)),
+      summit.z * t + Math.sin(bend) * reach
+    );
+  });
+
+  return withCap(geometry, height * CAP.mountain);
 };
 
 const SHOULDERS = [
@@ -323,79 +367,67 @@ const mountain = (item: Scenery): ReadonlyArray<BufferGeometry> => {
   ];
 };
 
-const TREE = {
-  count: 4,
-  inner: 0.5,
-  points: 6,
-  tiers: 3,
-  trunk: 0.12,
-} as const;
+const pineTemplate = (): BufferGeometry => {
+  const trunk = new CylinderGeometry(0.7, 2.1, 69, 7).toNonIndexed();
+  const parts = [trunk.translate(0, 34.5, 0)];
+  const up = new Vector3(0, 1, 0);
+  const cone = new ConeGeometry(1, 1, 6).toNonIndexed().translate(0, 0.5, 0);
 
-const star = (cone: ConeGeometry): ConeGeometry => {
-  const position = cone.getAttribute("position");
-  const step = Math.PI / TREE.points;
+  for (let tier = 0; tier < 9; tier += 1) {
+    const span = 22 - tier * 2.15;
 
-  for (let index = 0; index < position.count; index += 1) {
-    const x = position.getX(index);
-    const z = position.getZ(index);
-    const notch = Math.round(Math.atan2(z, x) / step) % 2 !== 0;
+    for (let branch = 0; branch < 8; branch += 1) {
+      const seed = tier * 71 + branch;
+      const angle = (branch * Math.PI) / 4 + tier * 2.4;
+      const y = 21 + tier * 6.2 + random(seed + 384) * 3;
 
-    if (notch && Math.hypot(x, z) > 0) {
-      position.setXYZ(
-        index,
-        x * TREE.inner,
-        position.getY(index),
-        z * TREE.inner
-      );
+      for (let twig = -1; twig <= 1; twig += 1) {
+        const turn = angle + twig * 0.25;
+        const length = span * (1 + random(seed) * 0.23 - Math.abs(twig) * 0.24);
+
+        const axis = new Vector3(
+          Math.cos(turn) * length,
+          -length * 0.38 - 2,
+          Math.sin(turn) * length
+        );
+
+        const sprig = cone.clone();
+
+        sprig.scale(2 + span * 0.13, axis.length(), 1.3 + span * 0.12);
+        sprig.applyQuaternion(
+          new Quaternion().setFromUnitVectors(up, axis.normalize())
+        );
+        parts.push(sprig.translate(0, y, 0));
+      }
     }
   }
 
-  return cone;
+  const pine = mergeGeometries(parts);
+
+  pine.deleteAttribute("uv");
+  pine.computeVertexNormals();
+
+  return pine.scale(1 / 27.1, 1 / 76, 1 / 27.1);
 };
+
+const PINE_TEMPLATE = pineTemplate();
 
 const tree = (
   seed: number,
   radius: number,
   height: number
 ): ReadonlyArray<BufferGeometry> => {
-  const tiers = 2 + Math.floor(random(seed ^ 21) * (TREE.tiers - 1));
+  const pine = PINE_TEMPLATE.clone();
 
-  const trunk = new CylinderGeometry(
-    radius * TREE.trunk,
-    radius * TREE.trunk,
-    height * 0.3,
-    5
-  );
+  pine.scale(radius, height, radius * (0.88 + random(seed) * 0.12));
+  pine.rotateY(random(seed ^ 21) * 2 * Math.PI);
 
-  trunk.translate(0, height * 0.15, 0);
-
-  const tierHeight = (height * 0.85) / tiers + height * 0.12;
-  const top = height * (0.2 + (0.75 * (tiers - 1)) / tiers) + tierHeight;
-
-  return [
-    trunk,
-    ...Array.from({ length: tiers }, (_, tier) => {
-      const t = tier / tiers;
-      const tierRadius = radius * (1 - t * 0.55);
-
-      const cone = star(
-        new ConeGeometry(tierRadius, tierHeight, TREE.points * 2, 1, true)
-      );
-
-      cone.translate(
-        0,
-        height * 0.2 + (height * 0.75 * tier) / tiers + tierHeight / 2,
-        0
-      );
-
-      return jitter(cone, seed ^ (tier * 31 + 7), PEAK_JITTER, false);
-    }),
-  ].map((part) => withCap(part, top * CAP.tree));
+  return [withCap(pine, height * CAP.tree)];
 };
 
 const grove = (item: Scenery): ReadonlyArray<BufferGeometry> =>
   Array.from(
-    { length: 1 + Math.floor(random(item.seed ^ 19) * TREE.count) },
+    { length: 1 + Math.floor(random(item.seed ^ 19) * 4) },
     (_, index) => {
       const seed = item.seed ^ (index * 131 + 3);
 
@@ -429,9 +461,10 @@ const BUILD = {
 
 export const createTerrain = (pixelRatio: number): Terrain3D => {
   const atlas = glyphAtlas();
-  const material = skinMaterial(atlas, SNOW);
-  const pine = skinMaterial(atlas, PINE);
-  const stone = skinMaterial(atlas, STONE);
+  const weather = { wind: { value: 0 }, rider: { value: new Vector3() } };
+  const material = skinMaterial(atlas, weather, SNOW);
+  const pine = skinMaterial(atlas, weather, PINE);
+  const stone = skinMaterial(atlas, weather, STONE);
   const scene = new Scene();
   const features = new Group();
   const rising = new Group();
@@ -451,7 +484,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
       return found;
     }
 
-    const made = skinMaterial(atlas, palette, glyph, snow);
+    const made = skinMaterial(atlas, weather, palette, glyph * 1.5, snow);
 
     skins.set(key, made);
 
@@ -537,6 +570,14 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     });
   };
 
+  const breeze = (elapsed: number, drawPending: boolean): void => {
+    weather.wind.value += elapsed * 0.00165;
+
+    if (!drawPending) {
+      renderer.render(scene, camera);
+    }
+  };
+
   const draw = (view: TerrainView): void => {
     const { viewport } = view;
     const eye = viewport.height * TERRAIN_CAMERA.height;
@@ -548,6 +589,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
       renderer.setSize(viewport.width, viewport.height, false);
     }
 
+    weather.rider.value.set(view.rider.x, view.rider.y, view.rider.wake);
     camera.fov = (2 * Math.atan(viewport.height / 2 / eye) * 180) / Math.PI;
     camera.aspect = viewport.width / viewport.height;
     camera.position.set(...pose.position);
@@ -576,5 +618,5 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     renderer.forceContextLoss();
   };
 
-  return { canvas: renderer.domElement, dispose, draw, place };
+  return { breeze, canvas: renderer.domElement, dispose, draw, place };
 };

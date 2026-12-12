@@ -9,6 +9,7 @@ import {
   KICKER,
   type Kicker,
   kickerCenter,
+  landingAt,
   lineDistance,
   placeScenery,
   type Rect,
@@ -71,6 +72,28 @@ const kicker: fc.Arbitrary<Kicker> = fc.record({
   lip: fc.integer({ max: 4000, min: 0 }),
   trick: fc.constantFrom(...TRICKS),
   x: fc.integer({ max: 2000, min: 0 }),
+});
+
+test("powder expands from touchdown and clears by the end of landing", () => {
+  fc.assert(
+    fc.property(
+      kicker,
+      fc.integer({ min: 1, max: KICKER.land - 1 }),
+      (item, offset) => {
+        const start = airRange(item).end;
+        const cloud = landingAt([item], start + offset);
+
+        expect(landingAt([item], start)).toBeUndefined();
+        expect(landingAt([item], trickEnd(item))).toBeUndefined();
+        expect(cloud?.y).toBe(start);
+        expect(cloud?.strength).toBeGreaterThan(0);
+        expect(cloud?.strength).toBeLessThanOrEqual(1);
+        expect(cloud?.scale).toBeGreaterThan(
+          landingAt([item], start + offset / 2)?.scale ?? 0
+        );
+      }
+    )
+  );
 });
 
 const fields = ["lift", "airborne", "crouch", "grab", "tuck"] as const;
