@@ -21,6 +21,8 @@ export type BackdropRow = Readonly<{
   glyph: number;
 }>;
 
+const RANGE_SCALE = { width: 1.47, height: 1.34, spread: 1.23 } as const;
+
 export const BACKDROP: ReadonlyArray<BackdropRow> = [
   {
     count: 7,
@@ -100,7 +102,8 @@ export type Backdrop = Scenery & Readonly<{ glyph: number }>;
 
 export const placeBackdrop = (
   width: number,
-  horizonZ: number
+  horizonZ: number,
+  viewportWidth = width
 ): ReadonlyArray<Backdrop> =>
   BACKDROP.flatMap((row, rowIndex) =>
     Array.from({ length: row.count }, (_, index): Backdrop => {
@@ -108,15 +111,16 @@ export const placeBackdrop = (
       const roll = (salt: number): number => random(seed ^ salt);
       const along = (index + 0.2 + roll(1) * 0.6) / row.count;
       const size = lerp(row.size.min, row.size.max, roll(2));
+      const x = width / 2 + (along - 0.5) * width * row.spread;
 
       return {
         glyph: row.glyph,
         heading: roll(3) * Math.PI * 2,
-        height: size * row.height * (0.8 + roll(4) * 0.4),
+        height: size * row.height * (0.8 + roll(4) * 0.4) * RANGE_SCALE.height,
         kind: row.kind,
         seed,
-        size,
-        x: width / 2 + (along - 0.5) * width * row.spread,
+        size: size * RANGE_SCALE.width,
+        x: viewportWidth / 2 + (x - viewportWidth / 2) * RANGE_SCALE.spread,
         y: horizonZ - lerp(row.depth.min, row.depth.max, roll(5)),
       };
     })
