@@ -62,7 +62,27 @@ describe("terrainPose", () => {
 });
 
 describe("placeBackdrop", () => {
-  test("puts every faint peak beyond the horizon, the same way each time", () => {
+  test("widening the viewport around a fixed course shifts the ranges without reshaping them", () => {
+    fc.assert(
+      fc.property(
+        viewport,
+        fc.integer({ min: 1, max: 1000 }),
+        ({ width }, extra) => {
+          const original = placeBackdrop(width, 0);
+          const wider = placeBackdrop(width, 0, width + extra);
+
+          wider.forEach(({ x, ...peak }, index) => {
+            const before = original[index];
+
+            expect(before).toMatchObject(peak);
+            expect(x).toBeCloseTo((before?.x ?? 0) - extra * 0.115);
+          });
+        }
+      )
+    );
+  });
+
+  test("puts every peak beyond the horizon, the same way each time", () => {
     fc.assert(
       fc.property(
         fc.integer({ max: 3840, min: 760 }),

@@ -1,7 +1,7 @@
 import {
   BufferGeometry,
   CanvasTexture,
-  Color,
+  DoubleSide,
   ConeGeometry,
   CylinderGeometry,
   Float32BufferAttribute,
@@ -27,7 +27,13 @@ import {
   TERRAIN_CAMERA,
 } from "./features.ts";
 import { type Backdrop, terrainPose } from "./horizon.ts";
-import { ATLAS, terrainFragment, terrainVertex } from "./terrain-shader.ts";
+import {
+  ATLAS,
+  terrainFragment,
+  terrainVertex,
+  shadowFragment,
+  shadowVertex,
+} from "./terrain-shader.ts";
 
 export type TerrainView = Readonly<{
   viewport: Viewport;
@@ -50,28 +56,9 @@ export type Terrain3D = Readonly<{
   dispose: () => void;
 }>;
 
-const SKIN = {
-  cell: { height: 7, width: 4.5 },
-  sun: [-1, 0.75, -0.55],
-} as const;
+const RELIEF = { mountain: 1.04, rock: 1.26, tree: 1.1 } as const;
 
-type Palette = Readonly<{ ink: number; paper: number; shade: number }>;
-
-const SNOW: Palette = { ink: 0x0f1b2d, paper: 0xffffff, shade: 0xe9eff7 };
-
-const PINE: Palette = { ink: 0x1d5b36, paper: 0xe4f2e6, shade: 0xa9d1b2 };
-
-const DRAFT: Palette = { ink: 0x9fb2cf, paper: 0xe9eff7, shade: 0xdbe4f0 };
-
-const DRAFT_SNOW: Palette = {
-  ink: 0xb8c8e2,
-  paper: 0xf4f7fb,
-  shade: 0xe3eaf3,
-};
-
-const STONE: Palette = { ink: 0x3a5a8c, paper: 0xdfe6ee, shade: 0xb4c1d2 };
-
-const CAP = { mountain: 0.55, rock: 0.75, tree: 0.62, wobble: 4 } as const;
+const CAP = { mountain: 0.55, rock: 0.75, tree: 0.62 } as const;
 
 const NO_CAP = 1e6;
 
@@ -120,30 +107,27 @@ const glyphAtlas = (): CanvasTexture => {
   return texture;
 };
 
+type Weather = Readonly<{
+  wind: { value: number };
+  rider: { value: Vector3 };
+  resolutionScale: { value: number };
+}>;
+
 const skinMaterial = (
   atlas: CanvasTexture,
-  weather: Readonly<{ wind: { value: number }; rider: { value: Vector3 } }>,
-  palette: Palette,
-  glyph = 1,
-  snow: Palette = SNOW
+  weather: Weather,
+  surface: "snow" | "pine" | "stone" | "backdrop",
+  glyph = 1
 ): ShaderMaterial =>
   new ShaderMaterial({
     fragmentShader: terrainFragment,
     uniforms: {
       atlas: { value: atlas },
-      cell: { value: [SKIN.cell.width * glyph, SKIN.cell.height * glyph] },
-      distant: { value: palette === DRAFT },
-      needles: { value: palette === PINE },
-      powder: { value: palette === SNOW },
+      cell: { value: [4.5 * glyph, 7 * glyph] },
+      distant: { value: surface === "backdrop" },
+      needles: { value: surface === "pine" },
+      powder: { value: surface === "snow" },
       ...weather,
-      ink: { value: new Color(palette.ink) },
-      paper: { value: new Color(palette.paper) },
-      shade: { value: new Color(palette.shade) },
-      snowInk: { value: new Color(snow.ink) },
-      snowPaper: { value: new Color(snow.paper) },
-      snowShade: { value: new Color(snow.shade) },
-      wobble: { value: CAP.wobble * glyph },
-      sun: { value: new Vector3(...SKIN.sun).normalize() },
     },
     vertexShader: terrainVertex,
   });
@@ -308,8 +292,8 @@ const peak = (
   salt: number
 ): BufferGeometry => {
   const seed = item.seed ^ salt;
-  const sides = 4 * (7 + Math.floor(random(seed) * 4));
-  const levels = 9;
+  const sides = 84;
+  const levels = 22;
 
   const summit = new Vector3(
     radius * (random(seed ^ 31) - 0.5) * 0.36,
@@ -320,17 +304,21 @@ const peak = (
   const geometry = outcrop(sides, levels, summit, (row, side, angle) => {
     const t = row / levels;
     const noise = random(seed + side * 97 + row * 137) - 0.5;
-    const ridge = Math.cos((side * Math.PI) / 2);
+
+    const ridge =
+      Math.sin(angle * 7 + (seed % 9) + t * 0.62) * 0.73 +
+      Math.sin(angle * 16 + t * 1.1) * 0.34 +
+      Math.cos(angle * 27 + t) * 0.19;
 
     const gully =
-      0.74 + ridge * 0.14 + random(seed + side) * 0.08 + noise * 0.08;
+      0.84 + ridge * 0.18 + random(seed + side) * 0.055 + noise * 0.047;
 
-    const reach = radius * (1 - t) ** 1.16 * gully;
-    const bend = angle + t * (random(seed ^ 47) - 0.5) * 0.55 + noise * 0.08;
+    const reach = radius * (1 - t) ** 0.93 * gully;
+    const bend = angle + t * (random(seed ^ 47) - 0.5) * 0.55 + noise * 0.023;
 
     return new Vector3(
       summit.x * t + Math.cos(bend) * reach,
-      height * (t + (row === 0 ? 0 : noise * 0.085)),
+      height * (t + (row === 0 ? 0 : noise * 0.043)),
       summit.z * t + Math.sin(bend) * reach
     );
   });
@@ -461,32 +449,41 @@ const BUILD = {
 
 export const createTerrain = (pixelRatio: number): Terrain3D => {
   const atlas = glyphAtlas();
-  const weather = { wind: { value: 0 }, rider: { value: new Vector3() } };
-  const material = skinMaterial(atlas, weather, SNOW);
-  const pine = skinMaterial(atlas, weather, PINE);
-  const stone = skinMaterial(atlas, weather, STONE);
+  const resolutionScale = Math.min(MAX_PIXEL_RATIO, pixelRatio);
+
+  const weather = {
+    resolutionScale: { value: resolutionScale },
+    wind: { value: 0 },
+    rider: { value: new Vector3() },
+  };
+
+  const material = skinMaterial(atlas, weather, "snow");
+  const pine = skinMaterial(atlas, weather, "pine");
+  const stone = skinMaterial(atlas, weather, "stone");
+
+  const shadow = new ShaderMaterial({
+    side: DoubleSide,
+    vertexShader: shadowVertex,
+    fragmentShader: shadowFragment,
+  });
+
   const scene = new Scene();
   const features = new Group();
   const rising = new Group();
   const backdrop = new Group();
   const camera = new PerspectiveCamera(60, 1, 1, 20_000);
-  const skins = new Map<string, ShaderMaterial>();
+  const skins = new Map<number, ShaderMaterial>();
 
-  const skinFor = (
-    palette: Palette,
-    glyph: number,
-    snow: Palette
-  ): ShaderMaterial => {
-    const key = `${palette.ink}:${glyph}:${snow.ink}`;
-    const found = skins.get(key);
+  const backdropSkin = (glyph: number): ShaderMaterial => {
+    const found = skins.get(glyph);
 
     if (found !== undefined) {
       return found;
     }
 
-    const made = skinMaterial(atlas, weather, palette, glyph * 1.5, snow);
+    const made = skinMaterial(atlas, weather, "backdrop", glyph * 1.5);
 
-    skins.set(key, made);
+    skins.set(glyph, made);
 
     return made;
   };
@@ -494,14 +491,14 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
   const size = { height: 0, width: 0 };
 
-  renderer.setPixelRatio(Math.min(MAX_PIXEL_RATIO, pixelRatio));
+  renderer.setPixelRatio(resolutionScale);
   renderer.setClearColor(0x000000, 0);
   scene.add(features, rising, backdrop);
 
   const clear = (): void => {
     [features, rising, backdrop].forEach((group) => {
       group.children.forEach((child) => {
-        if (child instanceof Mesh) {
+        if (child instanceof Mesh && child.material !== shadow) {
           child.geometry.dispose();
         }
       });
@@ -522,6 +519,14 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     mesh.position.set(x, 0, z);
     mesh.rotation.y = heading;
     into.add(mesh);
+
+    if (into !== backdrop) {
+      const cast = new Mesh(geometry, shadow);
+
+      cast.position.copy(mesh.position);
+      cast.rotation.copy(mesh.rotation);
+      into.add(cast);
+    }
   };
 
   const place = (
@@ -539,7 +544,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
           item.x,
           item.y,
           item.heading,
-          skinFor(DRAFT, item.glyph, DRAFT_SNOW),
+          backdropSkin(item.glyph),
           backdrop
         )
       );
@@ -555,7 +560,13 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
     });
 
     scenery.forEach((item) => {
-      const parts = BUILD[item.kind](item);
+      const scale = RELIEF[item.kind];
+
+      const parts = BUILD[item.kind]({
+        ...item,
+        size: item.size * scale,
+        height: item.height * scale,
+      });
 
       parts.forEach((part) =>
         add(
@@ -610,6 +621,7 @@ export const createTerrain = (pixelRatio: number): Terrain3D => {
   const dispose = (): void => {
     clear();
     material.dispose();
+    shadow.dispose();
     pine.dispose();
     stone.dispose();
     skins.forEach((skin) => skin.dispose());

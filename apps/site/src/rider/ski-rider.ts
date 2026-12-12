@@ -500,7 +500,7 @@ class SkiRider extends HTMLElement {
         { end: height, start: 0 },
         kickers
       ),
-      placeBackdrop(width, viewport.height / 2 - pageTop),
+      placeBackdrop(width, viewport.height / 2 - pageTop, viewport.width),
       range.start
     );
 
