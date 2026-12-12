@@ -1,7 +1,7 @@
 import { inView, scroll } from "motion";
 import { animate } from "motion/mini";
 
-import { DESKTOP_QUERY } from "./boot.ts";
+import { REDUCED_MOTION_QUERY, riderAllowed } from "./boot.ts";
 import {
   type Box,
   dropDistance,
@@ -25,6 +25,7 @@ import {
   airRange,
   dropCorridor,
   type Kicker,
+  landingAt,
   placeKickers,
   placeScenery,
   type Rect,
@@ -41,6 +42,7 @@ import {
   samplePath,
   type Side,
   TRACK_OFFSET,
+  xAt,
   type Zone,
 } from "./path.ts";
 import { loadSkier, type Skier3D } from "./skier-3d.ts";
@@ -65,7 +67,10 @@ const GAP_ID = "air-gap";
 
 const SHADOW = { length: 64, opacity: 0.45, shift: 150, shrink: 0.45 } as const;
 
+const BREEZE_INTERVAL = 50;
+
 const STYLE = `
+.powder { position: fixed; top: 0; left: 0; margin: 0; color: #6381ab; font: bold 12px/10px monospace; pointer-events: none; visibility: hidden; }
 .tracks { position: absolute; left: 0; top: 0; overflow: visible; }
 .shadow { position: fixed; left: 0; top: 0; width: 30px; height: ${SHADOW.length}px; margin: -${SHADOW.length / 2}px 0 0 -15px; font: 500 10px/8px var(--font-mono, ui-monospace, monospace); color: #0f1b2d; white-space: pre; pointer-events: none; visibility: hidden; }
 .track { fill: none; stroke: ${TRACK_COLOR}; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; }
@@ -177,6 +182,12 @@ class SkiRider extends HTMLElement {
 
   readonly #shadow = document.createElement("pre");
 
+  readonly #powder = document.createElement("pre");
+
+  readonly #motion = window.matchMedia(REDUCED_MOTION_QUERY);
+
+  #breeze = 0;
+
   #run: Run = NO_RUN;
 
   #frame = 0;
@@ -200,6 +211,17 @@ class SkiRider extends HTMLElement {
   readonly #schedule = (): void => {
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(() => this.#layout());
+  };
+
+  readonly #syncBreeze = (): void => {
+    window.clearInterval(this.#breeze);
+
+    if (this.#stage !== undefined && !document.hidden && this.isConnected) {
+      this.#breeze = window.setInterval(() => {
+        this.#terrain?.breeze(BREEZE_INTERVAL, this.#drawFrame !== 0);
+      }, BREEZE_INTERVAL);
+      this.#requestDraw();
+    }
   };
 
   readonly #onPointer = (event: PointerEvent): void => {
@@ -242,7 +264,8 @@ class SkiRider extends HTMLElement {
       "pointerleave",
       this.#onPointerLeave
     );
-    document.addEventListener("visibilitychange", this.#requestDraw);
+    document.addEventListener("visibilitychange", this.#syncBreeze);
+    this.#motion.addEventListener("change", this.#schedule);
     void document.fonts.ready.then(this.#schedule);
     this.#load(root);
     this.#schedule();
@@ -260,7 +283,9 @@ class SkiRider extends HTMLElement {
       "pointerleave",
       this.#onPointerLeave
     );
-    document.removeEventListener("visibilitychange", this.#requestDraw);
+    document.removeEventListener("visibilitychange", this.#syncBreeze);
+    this.#motion.removeEventListener("change", this.#schedule);
+    window.clearInterval(this.#breeze);
     this.#observer?.disconnect();
     this.#observer = undefined;
     this.#stop();
@@ -300,7 +325,16 @@ class SkiRider extends HTMLElement {
     this.#shadow.classList.add("shadow");
     this.#shadow.setAttribute("aria-hidden", "true");
     this.#shadow.textContent = SHADOW_TEXT;
-    root.append(style, this.#tracks, this.#shadow);
+    this.#powder.classList.add("powder");
+    this.#powder.setAttribute("aria-hidden", "true");
+    this.#powder.textContent = [
+      "   . *   ·  . ",
+      " *  : .   *  ·",
+      "· :   +  .  * ",
+      " * .  ·  :  . ",
+      "    ·  * .   ",
+    ].join("\n");
+    root.append(style, this.#tracks, this.#shadow, this.#powder);
   }
 
   #load(root: ShadowRoot): void {
@@ -346,10 +380,19 @@ class SkiRider extends HTMLElement {
     if (
       page === null ||
       this.#skier === undefined ||
-      !window.matchMedia(DESKTOP_QUERY).matches
+      !riderAllowed(window.matchMedia)
     ) {
       this.#stage = undefined;
+      this.#syncBreeze();
       this.#shadow.style.visibility = "hidden";
+      this.#powder.style.visibility = "hidden";
+      this.#tracks.style.visibility = "hidden";
+
+      if (this.#terrain !== undefined && this.#skier !== undefined) {
+        this.#terrain.canvas.style.visibility = "hidden";
+        this.#skier.canvas.style.visibility = "hidden";
+      }
+
       this.#internals.states.delete(RUNNING_STATE);
 
       return;
@@ -414,8 +457,8 @@ class SkiRider extends HTMLElement {
 
     this.#run = {
       stop: () => {
-        stops.forEach((stop) => stop());
         animations.forEach((animation) => animation.cancel());
+        stops.forEach((stop) => stop());
       },
     };
 
@@ -462,6 +505,8 @@ class SkiRider extends HTMLElement {
     );
 
     this.#stage = { ...place, from, kickers, to };
+    this.#tracks.style.visibility = "visible";
+    this.#syncBreeze();
     this.#draw();
     this.#internals.states.add(RUNNING_STATE);
   }
@@ -486,20 +531,37 @@ class SkiRider extends HTMLElement {
       this.#terrain.canvas.style.visibility = "visible";
     }
 
+    const y = riderY(scrollY, stage.viewport.height, stage.top);
+    const dropping = inDropIn(scrollY, stage.viewport);
+    const landing = dropping ? undefined : landingAt(stage.kickers, y);
+
+    if (landing === undefined) {
+      this.#powder.style.visibility = "hidden";
+    } else {
+      const x = xAt(stage.course, landing.y) + stage.left;
+      const top = landing.y + stage.top - scrollY;
+
+      this.#powder.style.visibility = "visible";
+      this.#powder.style.opacity = String(landing.strength);
+      this.#powder.style.transform = `translate(${x}px, ${top}px) translate(-50%, -50%) scale(${landing.scale})`;
+    }
+
     this.#terrain?.draw({
+      rider: {
+        x: xAt(stage.course, y),
+        y,
+        wake: dropping ? 0 : 1 + (landing?.strength ?? 0),
+      },
       viewport: stage.viewport,
       x: stage.viewport.width / 2 - stage.left,
       tilt: dropProgress(scrollY, stage.viewport),
       z: scrollY + stage.viewport.height / 2 - stage.top,
     });
 
-    if (!inDropIn(scrollY, stage.viewport)) {
+    if (!dropping) {
       const rider = onScreen(stage, scrollY);
 
-      const trick = trickOn(
-        stage.kickers,
-        riderY(scrollY, stage.viewport.height, stage.top)
-      );
+      const trick = trickOn(stage.kickers, y);
 
       const frame = runFrame(rider, trick);
 

@@ -105,6 +105,30 @@ export const airRange = (kicker: Kicker): Range => ({
   start: kicker.lip,
 });
 
+type Landing = Readonly<{ y: number; scale: number; strength: number }>;
+
+export const landingAt = (
+  kickers: ReadonlyArray<Kicker>,
+  y: number
+): Landing | undefined => {
+  const kicker = kickers.find(
+    (item) => y > airRange(item).end && y < trickEnd(item)
+  );
+
+  if (kicker === undefined) {
+    return undefined;
+  }
+
+  const start = airRange(kicker).end;
+  const progress = (y - start) / KICKER.land;
+
+  return {
+    scale: 0.45 + 1.25 * Math.sqrt(progress),
+    strength: Math.sin(Math.PI * Math.sqrt(progress)) ** 2,
+    y: start,
+  };
+};
+
 export const trickAt = (kicker: Kicker, y: number): Trick => {
   if (y <= trickStart(kicker) || y >= trickEnd(kicker)) {
     return NO_TRICK;
