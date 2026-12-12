@@ -46,6 +46,13 @@ await page.addStyleTag({
     "html, body { background: transparent !important; } body * { visibility: hidden !important; } ski-rider { visibility: visible !important; }",
 });
 
+await page
+  .locator("ski-rider canvas.stage")
+  .first()
+  .evaluate((terrain) => {
+    terrain.style.display = "none";
+  });
+
 await page.waitForTimeout(500);
 
 await page.screenshot({ clip, omitBackground: true, path: png });
