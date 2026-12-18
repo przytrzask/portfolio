@@ -163,6 +163,32 @@
       }
     },
     {
+      "name": "pi-shipped",
+      "one_liner": "A local agent that turns public GitHub activity into evidence-backed shipped-log drafts, published only after human review",
+      "url": "https://trzasq.me/work/pi-shipped",
+      "repo": "https://github.com/przytrzask/pi-shipped",
+      "depth": 4,
+      "skills": [
+        "TypeScript",
+        "AI agents",
+        "LLM orchestration",
+        "SQLite",
+        "GitHub API",
+        "Effect Schema",
+        "Automated testing"
+      ],
+      "evidence": [
+        "24 tests",
+        "human approval before any PR",
+        "public repos only"
+      ],
+      "case_study": "case-studies/pi-shipped.md",
+      "proof": {
+        "value": "24",
+        "label": "tests guard collection, review and publishing"
+      }
+    },
+    {
       "name": "ticket-to-merge",
       "one_liner": "An agent loop that takes tickets in a client codebase to verified, merged pull requests, and sends anything risky to human review",
       "url": "https://trzasq.me/work/ticket-to-merge",
