@@ -64,11 +64,11 @@ describe("home page", () => {
     );
   });
 
-  test("teases all six case studies and the shipped log", () => {
+  test("teases all seven case studies and the shipped log", () => {
     scene(
       { update, view },
       given({ route: AppRoute.Home() }),
-      expectAll(all.selector('h3 a[href^="/work/"]')).toHaveCount(6),
+      expectAll(all.selector('h3 a[href^="/work/"]')).toHaveCount(7),
       expect(role("link", { name: "All shipped work" })).toHaveAttr(
         "href",
         "/shipped"
