@@ -12,7 +12,7 @@ A portfolio's shipped log goes stale the week you stop curating it by hand. pi-s
 
 I designed and built it alone, as a local TypeScript CLI and a Pi extension on Pi Durable, with state in SQLite. Constraints:
 
-- **Public work only.** It reads my public, non-fork repos and never requests private repositories, raw patches or checkout source; only titles, truncated descriptions, filenames and line counts reach the model.
+- **Public work only.** It reads my public, non-fork repos and my merged pull requests to other people's public repos, and never requests private repositories, raw patches or checkout source; only titles, truncated descriptions, filenames and line counts reach the model.
 - **A human approves every entry.** The daily scheduler can draft but cannot approve, and approval opens a pull request; it never merges or deploys.
 - **The model has no tools.** It returns text; the program checks it.
 
